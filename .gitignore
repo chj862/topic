@@ -1,25 +1,3 @@
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-
-# 环境与密钥
 .env
-.env.*
-
-# 数据与生成物
-data/
-outputs/
-*.log
-
-# 编辑器与系统
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-
-# 临时文件
-~$*
-*.tmp
+.venv/
+__pycache__/
