@@ -1,0 +1,11 @@
+# 本地开发 / 重建规则库 / 跑测试 / 评测
+-r requirements.txt
+
+# PDF 解析与规则库重建（线上不需要）
+pypdf>=4.0
+PyMuPDF>=1.24
+
+# 测试与评测
+pytest>=8.0
+scikit-learn>=1.4
+matplotlib>=3.8
