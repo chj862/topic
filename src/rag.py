@@ -37,10 +37,14 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 try:  # 作为包导入（pytest / app）
+    from .calculator import CURRENT_QUALIFICATION_POLICY
+    from .policy_center import policy_source_label
     from .retrieval import (RetrievalResult, get_index, hybrid_search as _default_hybrid,
                             load_policy_pages, tokenize)
 except ImportError:  # python src/rag.py
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from calculator import CURRENT_QUALIFICATION_POLICY
+    from policy_center import policy_source_label
     from retrieval import (RetrievalResult, get_index, hybrid_search as _default_hybrid,
                            load_policy_pages, tokenize)
 
@@ -349,12 +353,13 @@ def load_basic_qualification() -> list[Evidence]:
     p2 = pages.get(2, "")
     p3 = pages.get(3, "")
     credit = _clean(_slice(p2, "1.学分条件", "2. 成绩条件"))
-    grade = _clean(_slice(p2, "2. 成绩条件", "3. 外语条件"))
+    policy = CURRENT_QUALIFICATION_POLICY
+    grade = f"{policy.cohort}：{policy.grade_requirement}。来源：{policy.source}。"
     foreign = _clean(_slice(p2, "3. 外语条件", None) + _slice(p3, "", "大学英语等级考试成绩"))
 
     raw = [
         ("E01", "学分条件（基本资格）", "2", credit),
-        ("E02", "成绩条件（基本资格）", "2", grade),
+        ("E02", "成绩条件（基本资格）", "", grade),
         ("E03", "外语条件（基本资格）", "2-3", foreign),
     ]
     _BASIC = [
@@ -635,7 +640,7 @@ def render_answer(payload: dict[str, Any], docs: list[Evidence]) -> str:
     used_ids = set(payload.get("used_doc_ids", []))
     used = [d for d in docs if d.doc_id in used_ids]
     sources = "；".join(dict.fromkeys(
-        f"{d.doc_id}（{d.page_label}）" for d in used)) or "细则未写明"
+        f"{d.doc_id}（{policy_source_label(d.doc_id)}，{d.page_label}）" for d in used)) or "细则未写明"
 
     lines = [f"**结论**：{str(payload.get('conclusion', '')).strip()}"]
     if payload.get("basic_qualification") or payload.get("bonus_calculation"):
@@ -691,7 +696,33 @@ def ask(question: str, top_k: int = TOP_K, client: LLMClient | None = None,
         search_fn: SearchFn | None = None) -> RagAnswer:
     """检索 Top-k → 严格提示词作答；任何异常都回退到确定性答案。"""
     question = (question or "").strip()
-    docs = hybrid_search(question, top_k=top_k, search_fn=search_fn) if question else []
+    if re.search(r"202[34]\s*级|202[34]\s*年.{0,8}修订|2026\s*年.{0,6}(?:正式|修订)|正式(?:修订|版本|版|政策)|西财大办.{0,10}49\s*号", question):
+        return RagAnswer(
+            question, "当前问答语料无法确认该政策版本。请在「政策与规则中心」核对发布文件及适用年级。",
+            True, "version_out_of_scope",
+        )
+    metadata = rule_meta() if question else {}
+    explicit_ids = re.findall(r"(?i)(?<![A-Z0-9])R\d{3}(?!\d)", question)
+    explicit_pending = next((rid.upper() for rid in explicit_ids
+                             if metadata.get(rid.upper(), {}).get("needs_review")), None)
+    if explicit_pending:
+        rule = metadata[explicit_pending]
+        docs = [_to_evidence(RetrievalResult(
+            explicit_pending, rule["source_text"], str(rule["source_page"]),
+            0.0, 1, "rule_id", "rule",
+        ))]
+    else:
+        docs = hybrid_search(question, top_k=top_k, search_fn=search_fn) if question else []
+    pending = [doc for doc in docs if metadata.get(doc.doc_id, {}).get("needs_review")]
+    claimed_pending = docs[0] if docs and docs[0] in pending else None
+    if claimed_pending:
+        return RagAnswer(
+            question,
+            f"**无法确认加分。** {claimed_pending.doc_id} 待复核，当前不计分。"
+            f"来源为{policy_source_label(claimed_pending.doc_id)}（{claimed_pending.page_label}）。",
+            True, "pending_review", [claimed_pending], {"used_doc_ids": [claimed_pending.doc_id]},
+        )
+    docs = [doc for doc in docs if doc not in pending]
     if docs and is_eligibility_question(question):
         docs = _with_core_constraints(docs)
         have = {d.doc_id for d in docs}

@@ -1,5 +1,6 @@
 # 密钥与本地环境
 .env
+.streamlit/secrets.toml
 .venv/
 venv/
 __pycache__/
@@ -32,3 +33,6 @@ Thumbs.db
 # 临时抽取脚本与私人草稿（如有）
 chat\ gpd.py
 *.log
+
+# Local raw survey exports
+/research/data/survey/raw/

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """西财推免加分追踪看板（Streamlit）。
 
 四个模块：
@@ -10,7 +10,7 @@
 复用模块（不重复计算）：
   · src/calculator.py —— 计分、同类取最高、上限、资格检查
   · src/progress.py    —— 数据库记录 → calculator 的映射与汇总
-  · src/db.py          —— SQLite（按学号隔离）
+  · src/db.py          —— SQLite / PostgreSQL（按学号隔离）
   · src/rag.py         —— 混合检索 + 大模型
 
 运行：streamlit run app.py
@@ -20,21 +20,29 @@ from __future__ import annotations
 
 import os
 from datetime import date, timedelta
+from sqlite3 import Error as SQLiteError
 from typing import Any
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from psycopg import Error as PostgresError
 
 import config
-from src import db
+from src import analytics_ui, dashboard_ui, db, policy_center, policy_center_ui
 from src import progress as progress_mod
 from src import rag
-from src.calculator import GROUP_QUALITY, GROUP_RESEARCH, load_rules
+from src.calculator import (
+    CURRENT_QUALIFICATION_POLICY,
+    GROUP_QUALITY,
+    GROUP_RESEARCH,
+    load_rules,
+)
 
 # 启动时加载 .env / Streamlit Secrets（不覆盖已有环境变量）
 config.load()
+DATABASE_LABEL = "PostgreSQL" if os.getenv("DATABASE_URL", "").strip() else "本地 SQLite"
 
 PRODUCT = "西财推免加分追踪看板"
 TODAY = date.today()
@@ -52,6 +60,13 @@ st.markdown(
       [data-testid="stMetricValue"] {font-size: 1.55rem;}
       [data-testid="stMetricLabel"] {font-size: 0.82rem;}
       .small-muted {color: #64748b; font-size: 0.82rem;}
+      [data-testid="stText"], [data-testid="stText"] pre {white-space: pre-wrap; overflow-wrap: anywhere;}
+      @media (max-width: 640px) {
+        .block-container {padding: 1rem 0.85rem 2rem;}
+        [data-testid="stTabs"] [role="tablist"] {overflow-x: auto; scrollbar-width: thin;}
+        [data-testid="stTabs"] [role="tab"] {flex: 0 0 auto; min-height: 44px;}
+        [data-testid="stMetricLabel"] p {white-space: normal;}
+      }
     </style>
     """,
     unsafe_allow_html=True,
@@ -263,11 +278,11 @@ def login_screen() -> None:
 - 🤖 问「XX 比赛加几分」，答案带细则原文与页码
             """
         )
-        st.info("数据保存在本机 SQLite，按学号隔离；不读取、不展示任何人的证明材料。")
+        st.info(f"数据保存在 {DATABASE_LABEL}，按学号隔离。证明材料仅记录说明。")
     with right:
         with st.form("login_form"):
             st.subheader("进入看板")
-            student_id = st.text_input("学号", max_chars=20, placeholder="如 42514085")
+            student_id = st.text_input("学号", max_chars=20, placeholder="如 DEMO-001")
             name = st.text_input("昵称 / 姓名", max_chars=20, placeholder="仅用于页面显示")
             password = st.text_input("访问密码（至少 4 位）", type="password",
                                      max_chars=64, help="首次输入即注册；之后凭同一密码进入。")
@@ -275,16 +290,18 @@ def login_screen() -> None:
         if submitted:
             try:
                 user = db.get_or_create_user(student_id, name, password)
-            except ValueError as exc:
-                st.error(str(exc))
-            else:
                 db.ensure_profile(user["student_id"])
                 db.seed_activities(user["student_id"])
+            except ValueError as exc:
+                st.error(str(exc))
+            except RuntimeError:
+                st.error("数据库暂时不可用，请稍后重试。")
+            else:
                 st.session_state["student_id"] = user["student_id"]
                 st.session_state["display_name"] = user["display_name"]
                 st.rerun()
-        st.caption("同一浏览器可切换不同学号；换人使用请点右上角「退出登录」。"
-                   "口令仅用于本机数据隔离，请勿使用常用密码。")
+        st.caption("换人使用时，请在侧栏选择「退出登录」。"
+                   "口令仅用于本应用的账号隔离，请勿使用常用密码。")
 
 
 if "student_id" not in st.session_state:
@@ -293,7 +310,18 @@ if "student_id" not in st.session_state:
 
 STUDENT_ID = st.session_state["student_id"]
 DISPLAY_NAME = st.session_state.get("display_name", "")
-db.ensure_profile(STUDENT_ID)
+try:
+    db.ensure_profile(STUDENT_ID)
+    progress = progress_mod.compute_progress(STUDENT_ID, RULES)
+    activities = db.list_activities(STUDENT_ID)
+    archived_count = db.archived_achievement_count(STUDENT_ID)
+except (SQLiteError, PostgresError, RuntimeError):
+    st.error("暂时无法读取个人数据。请重试，或退出后重新登录。")
+    st.button("重新读取")
+    if st.button("退出登录"):
+        st.session_state.clear()
+        st.rerun()
+    st.stop()
 
 with st.sidebar:
     st.markdown(f"### 🎓 {PRODUCT}")
@@ -309,31 +337,60 @@ with st.sidebar:
             added = db.seed_demo_achievements(STUDENT_ID)
             flash(f"已载入 {added} 条示例成果" if added else "已有成果，未重复载入")
             st.rerun()
-        if st.button("清空我的成果", width="stretch"):
-            db.clear_demo(STUDENT_ID)
-            flash("已清空你的成果", "warning")
-            st.rerun()
+    pending_archive = st.session_state.get("pending_achievement_archive")
+    with st.expander("成果清空与恢复", expanded=pending_archive is not None):
+        if pending_archive is None and st.button("清空我的成果", width="stretch"):
+            achievement_ids = [row["id"] for row in db.list_achievements(STUDENT_ID)]
+            if achievement_ids:
+                st.session_state["pending_achievement_archive"] = achievement_ids
+                st.rerun()
+            st.info("当前没有成果可以清空。")
+        if pending_archive is not None:
+            st.warning(f"确认归档这 {len(pending_archive)} 条成果？归档后暂不计分，可在此恢复。")
+            confirm, cancel = st.columns(2)
+            if confirm.button("确认归档", type="primary"):
+                count = db.archive_achievements(STUDENT_ID, pending_archive)
+                del st.session_state["pending_achievement_archive"]
+                flash(f"已归档 {count} 条成果，可在「成果清空与恢复」中恢复。")
+                st.rerun()
+            if cancel.button("取消"):
+                del st.session_state["pending_achievement_archive"]
+                st.rerun()
+        elif archived_count > 0:
+            if st.button(f"恢复全部已归档成果（{archived_count} 条）", width="stretch"):
+                count = db.restore_archived_achievements(STUDENT_ID)
+                flash(f"已恢复 {count} 条成果。")
+                st.rerun()
     st.divider()
-    st.caption("计分口径来自《会计学院推免细则（2025 级修订草案）》；"
-               "最终结果以学院审核为准。")
+    st.caption(
+        f"{CURRENT_QUALIFICATION_POLICY.cohort}："
+        f"{CURRENT_QUALIFICATION_POLICY.grade_requirement}。"
+        f"来源：{CURRENT_QUALIFICATION_POLICY.source}。"
+        "加分依据与学院最终审核结果请分别核对。"
+    )
 
 show_flash()
 st.title("🎓 " + PRODUCT)
-st.caption(f"{DISPLAY_NAME} · {STUDENT_ID}　｜　数据只保存在本机，按学号隔离")
+st.caption(f"{DISPLAY_NAME} · {STUDENT_ID}　｜　存储：{DATABASE_LABEL}，按学号隔离")
 
-progress = progress_mod.compute_progress(STUDENT_ID, RULES)
 bonus = progress["bonus"]
 eligibility = progress["eligibility"]
 comprehensive = progress["comprehensive"]
 
-tab_progress, tab_achievements, tab_activities, tab_ai = st.tabs(
-    ["① 个人推免进度", "② 加分项目管理", "③ 活动时间轴", "④ AI 智能助手"]
+home, tab_progress, tab_achievements, tab_activities, tab_ai, tab_policy, tab_analytics = st.tabs(
+    [dashboard_ui.HOME, *(label for label, _ in dashboard_ui.MODULES)],
+    key=dashboard_ui.NAV_KEY,
+    on_change="rerun",
 )
+with home:
+    dashboard_ui.render()
 
 # ══════════════════════════════════════════════════════════════
 # ① 个人推免进度
 # ══════════════════════════════════════════════════════════════
 with tab_progress:
+    st.subheader("个人推免进度")
+    st.caption("按个人档案及当前有效成果计算。资格条件、综合测评与问卷研究分别展示。")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("综合能力加分", f"{bonus.bonus_total} / 100")
     c2.metric("科研创新能力", f"{progress['research_total']} / 60")
@@ -346,6 +403,7 @@ with tab_progress:
         st.info("在下方「资格条件与学业成绩」里填写学业成绩后，即可计算综合测评成绩。")
 
     g1, g2, g3 = st.columns(3)
+    st.caption("仪表盘来源为本人计入成果。满量程依次为综合 100 分、科研 60 分、素质 40 分。")
     with g1:
         st.plotly_chart(gauge_figure(bonus.bonus_total, 100, "综合能力加分", "#2563eb"),
                         width="stretch", key="gauge_total")
@@ -411,7 +469,7 @@ with tab_progress:
                 "学业成绩（前三年加权平均）", min_value=0.0, max_value=100.0,
                 value=float(profile.weighted_average_first_attempt)
                 if profile.weighted_average_first_attempt is not None else None,
-                step=0.1, help="按第一次总评成绩计算；只用于综合测评与 75 分资格线。")
+                step=0.1, help=CURRENT_QUALIFICATION_POLICY.grade_requirement)
             is_foreign = tri_select("是否涉外专业", profile.is_foreign_related_major,
                                     "p_foreign")
             is_current = tri_select("应届本科毕业生", profile.is_current_undergraduate_graduate,
@@ -482,6 +540,8 @@ with tab_progress:
 # ② 加分项目管理
 # ══════════════════════════════════════════════════════════════
 with tab_achievements:
+    st.subheader("加分项目管理")
+    st.caption("登记成果、查看审核与计分说明。归档和恢复在侧栏操作。")
     rows = progress["rows"]
     feedback = progress["feedback"]
     status_counts = {s: sum(1 for r in rows if r["status"] == s) for s in ACH_STATUS}
@@ -514,6 +574,7 @@ with tab_achievements:
                 "材料": "已登记（仅本人可见）" if row["materials"] else "—",
             })
         st.dataframe(pd.DataFrame(table), width="stretch", hide_index=True, height=300)
+        dashboard_ui.record_details(table, "成果", "achievement_detail")
         st.caption("材料说明仅本人可见，不会出现在任何公开页面或 AI 问答中。")
     else:
         st.info("还没有成果。先新增一条，或在侧栏「示例数据」里载入示例。")
@@ -597,7 +658,8 @@ with tab_achievements:
 # ③ 活动时间轴
 # ══════════════════════════════════════════════════════════════
 with tab_activities:
-    activities = db.list_activities(STUDENT_ID)
+    st.subheader("活动时间轴")
+    st.caption("数据来自本人活动清单及可导入的活动示例。日期以主办方通知为准。")
     statuses = [activity_status(a) for a in activities]
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("可报名", statuses.count("可报名"))
@@ -621,6 +683,7 @@ with tab_activities:
                 "备注": item.get("note") or "",
             })
         st.dataframe(pd.DataFrame(table), width="stretch", hide_index=True, height=280)
+        dashboard_ui.record_details(table, "活动", "activity_detail")
 
     with st.expander("➕ 添加活动", expanded=not activities):
         with st.form("add_activity", clear_on_submit=True):
@@ -697,7 +760,7 @@ with tab_activities:
 # ══════════════════════════════════════════════════════════════
 with tab_ai:
     st.subheader("问细则")
-    st.caption("只依据会计学院推免细则回答，答案带原文与页码；不读取你的个人成果或材料。")
+    st.caption("检索会计学院 2025 级修订草案及看板当前成绩口径。历史正式版本请查「政策与规则中心」。")
 
     examples = [
         "德勤税务精英挑战赛全国赛特等奖加几分？",
@@ -707,8 +770,8 @@ with tab_ai:
     ]
     cols = st.columns(len(examples))
     for col, example in zip(cols, examples):
-        if col.button(example, width="stretch", key=f"ex_{example[:6]}"):
-            st.session_state["rag_question"] = example
+        col.button(example, width="stretch", key=f"ex_{example[:6]}",
+                   on_click=policy_center_ui.prefill_ai, args=(example, False))
 
     with st.form("ask_form"):
         question = st.text_input("你的问题", key="rag_question",
@@ -716,6 +779,7 @@ with tab_ai:
         asked = st.form_submit_button("提问", width="stretch")
 
     if asked:
+        st.session_state.pop("rag_answer", None)
         if not question.strip():
             st.warning("请先输入问题")
         else:
@@ -723,32 +787,37 @@ with tab_ai:
                 with st.spinner("正在检索细则并生成答案（首次加载语义模型约需 1 分钟）…"):
                     answer = rag.ask(question, top_k=5)
                 st.session_state["rag_answer"] = answer
-            except Exception as exc:  # 模型/网络异常时给出可读提示
-                st.error(f"暂时无法回答：{type(exc).__name__}。"
-                         "可稍后重试，或检查 DEEPSEEK_API_KEY / BGE 模型。")
+            except Exception:  # 模型或检索失败时保留输入以便重试
+                st.error("这次问答未完成。请重试，或到政策与规则中心直接核对原文。")
 
     saved = st.session_state.get("rag_answer")
     if saved is not None:
         st.markdown(saved.markdown)
-        st.caption(f"作答方式：{saved.mode}｜检索：混合 RRF（Top-5）")
+        st.caption(f"作答方式：{saved.mode}")
         if saved.docs:
             with st.expander(f"📚 原文依据与页码（{len(saved.docs)} 条）", expanded=True):
-                st.dataframe(pd.DataFrame([{
-                    "编号": d.doc_id,
-                    "类型": d.kind,
-                    "标题": d.title,
-                    "来源页码": d.page_label,
-                    "原文": d.content,
-                } for d in saved.docs]), width="stretch", hide_index=True)
-                st.caption("以上为检索命中的细则原文；回答只允许使用这些内容。")
-        else:
-            st.info("未检索到相关细则条目，已按规则直接拒答。")
+                for evidence in saved.docs:
+                    with st.container(border=True):
+                        st.write(f"{evidence.doc_id} · {evidence.title}")
+                        st.caption(f"{policy_center.policy_source_label(evidence.doc_id)} · {evidence.page_label}")
+                        st.text(evidence.content)
+        elif saved.mode == "no_evidence":
+            st.info("未检索到足以确认的细则条目。")
 
     if not config.has_llm_key():
         st.info("未配置 DEEPSEEK_API_KEY，当前使用离线拼装模式：直接摘录检索到的细则原文，"
                 "同样遵守「不编造、无依据就拒答」。配置后可获得归纳式回答。")
     st.caption("提示：回答不构成官方认定，最终以学院工作小组审核为准。")
 
+with tab_policy:
+    try:
+        policy_center_ui.render()
+    except (OSError, KeyError, ValueError):
+        st.warning("政策或规则文件暂时无法读取，请稍后重试。个人进度仍可查看。")
+
+with tab_analytics:
+    analytics_ui.render()
+
 st.divider()
 st.caption("西财推免加分追踪看板 · 课程项目 ｜ 计分：src/calculator.py ｜ "
-           "检索与问答：src/retrieval.py / src/rag.py ｜ 存储：SQLite（按学号隔离）")
+           f"检索与问答：src/retrieval.py / src/rag.py ｜ 存储：{DATABASE_LABEL}（按学号隔离）")

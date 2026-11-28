@@ -1,13 +1,14 @@
 # Streamlit Cloud / 线上运行依赖（只装应用真正用到的包）
 # 本地开发额外依赖见 requirements-dev.txt
 
-streamlit>=1.40
+streamlit>=1.67
 pandas>=2.2
 numpy>=1.26
 plotly>=5.20
 jieba>=0.42
 openai>=1.30
 python-dotenv>=1.0
+psycopg[binary]>=3.2,<4
 
 # 语义检索（BGE）。体积大（会拉 torch）；不装也能跑：自动退化为纯 BM25
 sentence-transformers>=3.0

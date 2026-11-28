@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Streamlit 页面冒烟测试：登录、四个模块、增删改与关键口径。
 
 只验证页面能跑通、按钮接的是正确的模块；计分与检索的细节分别由
@@ -20,12 +20,13 @@ if str(ROOT) not in sys.path:
 
 @pytest.fixture()
 def app_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("APP_DB_PATH", str(tmp_path / "app.db"))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     return tmp_path
 
 
-def login(at: AppTest, sid: str = "42514085", name: str = "测试同学",
+def login(at: AppTest, sid: str = "DEMO-001", name: str = "测试同学",
           password: str = "1234") -> AppTest:
     at.text_input[0].set_value(sid)
     at.text_input[1].set_value(name)
@@ -48,9 +49,9 @@ def test_login_and_four_modules(app_env):
 
     login(at)
     assert not at.exception, at.exception[0].value if at.exception else ""
-    assert len(at.tabs) == 4
+    assert len(at.tabs) == 7
     assert [t.label for t in at.tabs] == [
-        "① 个人推免进度", "② 加分项目管理", "③ 活动时间轴", "④ AI 智能助手"]
+        "首页", "① 个人推免进度", "② 加分项目管理", "③ 活动时间轴", "④ AI 智能助手", "⑤ 政策与规则中心", "⑥ 数据分析中心"]
     assert metric(at, "综合能力加分") == "0 / 100"
     assert metric(at, "综合测评成绩") == "待填学业成绩"
     # 首次登录自动导入活动
@@ -66,7 +67,7 @@ def test_wrong_password_is_rejected(app_env):
     at.sidebar.button[0].click()          # 退出登录
     at.run()
 
-    at.text_input[0].set_value("42514085")
+    at.text_input[0].set_value("DEMO-001")
     at.text_input[1].set_value("测试同学")
     at.text_input[2].set_value("9999")
     at.button[0].click()
@@ -193,3 +194,159 @@ def test_ai_tab_is_wired_without_calling_model(app_env):
     assert any(b.label == "提问" for b in at.button)
     assert any("未配置 DEEPSEEK_API_KEY" in i.value for i in at.info)
 
+
+
+def test_clear_achievements_requires_confirmation_and_supports_restore(app_env):
+    from src import db
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+    sid = "DEMO-001"
+    achievement_id = db.add_achievement(sid, "手动录入", "R005", "已获得", True, "证明.pdf")
+    at.run()
+    assert metric(at, "综合能力加分") == "8 / 100"
+
+    def click(label):
+        next(button for button in at.sidebar.button if button.label == label).click()
+        at.run()
+        assert not at.exception
+
+    click("清空我的成果")
+    assert db.get_achievement(sid, achievement_id) is not None
+    click("取消")
+    assert not any(button.label == "确认归档" for button in at.sidebar.button)
+    assert metric(at, "综合能力加分") == "8 / 100"
+
+    click("清空我的成果")
+    click("确认归档")
+    assert db.get_achievement(sid, achievement_id) is None
+    assert metric(at, "综合能力加分") == "0 / 100"
+
+    # 恢复入口从 SQLite 读取，退出并重新登录后仍可使用。
+    click("退出登录")
+    login(at)
+    click("恢复全部已归档成果（1 条）")
+    assert db.get_achievement(sid, achievement_id) is not None
+    assert metric(at, "综合能力加分") == "8 / 100"
+
+
+
+def test_policy_center_search_review_and_comparison(app_env):
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+    section = at.radio(key="policy_center_section")
+
+    def select(label, value):
+        next(widget for widget in at.selectbox if widget.label == label).set_value(value)
+        at.run()
+        assert not at.exception
+
+    select("学院或发文层级", "会计学院")
+    select("适用入学年级", "2025级")
+    select("政策版本", "KJ-2025-DRAFT")
+    assert any("草案" in item.label and "未核实生效" in item.label for item in at.expander)
+
+    section.set_value("规则明细").run()
+    next(widget for widget in at.text_input if widget.label == "搜索规则").set_value("R072").run()
+    assert any("待复核" in item.label and "R072" in item.label for item in at.expander)
+    assert not any(button.key == "policy_ask_R072" for button in at.button)
+    next(widget for widget in at.text_input if widget.label == "搜索规则").set_value("R005").run()
+    at.button(key="policy_ask_R005").click().run()
+    assert "德勤税务精英挑战赛" in at.text_input(key="rag_question").value
+
+    at.radio(key="policy_center_section").set_value("版本对比").run()
+    assert not at.exception
+    assert any(item.label.startswith("新增 ·") for item in at.expander)
+    assert any(item.label.startswith("删除 ·") for item in at.expander)
+    assert any(item.label.startswith("修改 ·") for item in at.expander)
+
+
+
+
+def test_analytics_views_show_sources_and_limits(app_env):
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+
+    expected = {
+        "项目投入产出": ("逐份答卷", "投入效率不可计算"),
+        "资源与机会公平": ("逐份答卷", "缺少客观资源可及性"),
+        "长期成长价值": ("Q19–Q23", "Q18"),
+        "制度激励与行为异化": ("逐份答卷", "Holm"),
+    }
+    for dimension, (source, limit) in expected.items():
+        at.radio(key="analytics_dimension").set_value(dimension).run()
+        assert not at.exception
+        assert any(source in node.value for node in at.caption)
+        assert any(limit in node.value for node in at.info)
+
+    at.radio(key="analytics_dimension").set_value("项目投入产出").run()
+    at.selectbox(key="analytics_chart_0").set_value("policy").run()
+    assert not at.exception
+    assert any("政策数据" in node.value for node in at.caption)
+    assert any("不等同于学生活动实际获分" in node.value for node in at.caption)
+
+
+
+
+def test_home_links_open_modules_and_research_counts_are_grounded(app_env):
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+    home = at.tabs[0]
+    assert home.label == "首页"
+    assert [entry.value for entry in home.metric] == ["60%", "76%", "76%", "72%"]
+    for denominator in ("15/25", "19/25", "18/25"):
+        assert any(denominator in node.value for node in home.caption)
+    assert any("Q18" in node.value for node in home.caption)
+    assert any("调查比例不参与个人计分" in node.value for node in home.caption)
+    home.button(key="home_analytics").click().run()
+    assert not at.exception
+    assert at.session_state["dashboard_page"] == "⑥ 数据分析中心"
+
+
+def test_records_and_ai_evidence_have_wrapped_text_views(app_env, monkeypatch):
+    from src import rag
+    from src.rag import RagAnswer
+
+    monkeypatch.setattr(rag, "ask", lambda *args, **kwargs: RagAnswer(
+        "演示问题", "结果", False, "fallback",
+        [rag.Evidence("R005", "规则", "有来源", "用于测试页面的原文", 8, "", "", "", "10")],
+    ))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+    assert at.selectbox(key="activity_detail").options
+    next(button for button in at.sidebar.button if button.label == "载入示例成果").click().run()
+    assert at.selectbox(key="achievement_detail").options
+    at.button(key="ex_德勤税务精英").click().run()
+    next(button for button in at.button if button.label == "提问").click().run()
+    assert not at.exception
+    assert any("修订草案" in item.value and "第10页" in item.value for item in at.caption)
+    assert any("用于测试页面的原文" in item.value for item in at.text)
+
+    def failing_ask(*args, **kwargs):
+        raise RuntimeError("不得显示此内部错误")
+
+    monkeypatch.setattr(rag, "ask", failing_ask)
+    next(button for button in at.button if button.label == "提问").click().run()
+    assert any("这次问答未完成" in item.value for item in at.error)
+    assert not any("用于测试页面的原文" in item.value for item in at.text)
+
+
+
+def test_missing_policy_read_does_not_block_other_modules(app_env, monkeypatch):
+    from src import policy_center_ui
+
+    def missing_policy():
+        raise FileNotFoundError("测试缺档")
+
+    monkeypatch.setattr(policy_center_ui, "render", missing_policy)
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.run()
+    login(at)
+    assert not at.exception
+    assert any("政策或规则文件暂时无法读取" in item.value for item in at.warning)
+    assert metric(at, "综合能力加分") == "0 / 100"

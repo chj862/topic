@@ -621,6 +621,26 @@ def comprehensive_score(academic_score: float, bonus_total: float) -> float:
 # --------------------------------------------------------------------------- #
 # 学业资格（与综合测评成绩严格分离）
 # --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class QualificationPolicy:
+    policy_id: str
+    cohort: str
+    minimum_weighted_average: int
+    source: str
+
+    @property
+    def grade_requirement(self) -> str:
+        return f"前三年加权平均分（第一次总评成绩）≥{self.minimum_weighted_average}"
+
+
+CURRENT_QUALIFICATION_POLICY = QualificationPolicy(
+    policy_id="KJ-2025-PROJECT",
+    cohort="会计学院 2025 级",
+    minimum_weighted_average=75,
+    source="学院内部口径（由项目方转达）",
+)
+
+
 @dataclass
 class AcademicProfile:
     """学业资格条件输入。None 表示材料不足，不能视为通过。"""
@@ -706,7 +726,10 @@ def _language_check(profile: AcademicProfile) -> EligibilityCheck:
     )
 
 
-def evaluate_academic_eligibility(profile: AcademicProfile) -> EligibilityResult:
+def evaluate_academic_eligibility(
+    profile: AcademicProfile,
+    policy: QualificationPolicy = CURRENT_QUALIFICATION_POLICY,
+) -> EligibilityResult:
     """单独计算学业资格条件；**不使用综合测评成绩**，也不替代学院审核。"""
     avg = profile.weighted_average_first_attempt
     checks = [
@@ -721,9 +744,9 @@ def evaluate_academic_eligibility(profile: AcademicProfile) -> EligibilityResult
                "细则第三条（五）1；缓考未取得学分则不具备资格", "2"),
         _check(profile, "外出交流生完成学分认定及成绩转换",
                profile.exchange_credits_converted, "细则第五条（二）", "4"),
-        _check(profile, "前三年加权平均分（第一次总评成绩）≥75",
-               None if avg is None else avg >= 75,
-               "细则第三条（五）2；当前值：" + ("未提供" if avg is None else str(avg)), "2"),
+        _check(profile, policy.grade_requirement,
+               None if avg is None else avg >= policy.minimum_weighted_average,
+               policy.source + "；当前值：" + ("未提供" if avg is None else str(avg)), "2"),
         _language_check(profile),
         _check(profile, "无考试作弊记录", profile.no_exam_misconduct, "细则第三条（三）", "2"),
         _check(profile, "无学术不端行为记录", profile.no_academic_misconduct, "细则第三条（三）", "2"),

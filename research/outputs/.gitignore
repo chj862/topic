@@ -1,0 +1,10 @@
+*
+!.gitignore
+# Round 5A reviewed aggregate runtime assets
+!/survey_analysis/
+!/survey_analysis/survey_structured_long.csv
+!/microdata_analysis/
+!/microdata_analysis/descriptive_margins_q1_q8.csv
+!/phase13/
+!/phase13/growth_q19_q23_aggregate.csv
+!/phase13/policy_score_by_category_new.csv

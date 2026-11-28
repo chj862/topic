@@ -1,6 +1,6 @@
 ﻿# 西财推免加分追踪看板
 
-> 课程选题项目｜姓名：陈绘静　学号：42514085
+> 课程选题项目
 > 选题论证见 [`topic.md`](./topic.md)，阶段说明见 [`初步成果说明.md`](./初步成果说明.md)
 > 全面测试结果见 [`TEST_REPORT.md`](./TEST_REPORT.md)
 
@@ -54,13 +54,40 @@ streamlit run app.py
 | `DISABLE_SEMANTIC` | 否 | `1` = 只用 BM25，省内存 |
 | `APP_DB_PATH` | 否 | SQLite 路径 |
 
-**可选：重新生成规则库 / 测试**
+## 规则来源与复现
 
-```bash
-python src/build_rules_db.py --pdf "data/raw/推免细则.pdf"
+两套规则均以 **会计学院2025级推免细则修订草案** 为基准。项目根目录草案 PDF 与 `data/raw/推免细则.pdf` 字节一致。草案第 2 页的成绩门槛为 **75 分**。两套规则的字段、粒度及编号分别维护。
+
+| 产物 | 生成器与原始文件 | 生成日期与审核状态 |
+|---|---|---|
+| `data/rules.csv`（60 条） | `build_rules.py` 将草案正文第五条及第 10–12 页附表整理成常量，以根目录同名 Markdown 转录作校验。 | 2026-11-25（现存产物的文件时间）。已做结构与数值校验，表内无逐条审核状态。 |
+| `data/processed/rules.csv` 和 `rules.json`（112 条） | `src/build_rules_db.py` 写出已编码的规则，依据 `data/raw/推免细则.pdf` 第 10–12 页附表。 | 2026-11-25（现存产物的文件时间）。结构校验通过，7 条规则待人工复核，另有 2 项原文或外部来源问题。 |
+
+两套产物都在 Git 提交 `1cb1650` 首次入库。现存产物的历史生成环境没有单独保存运行日志，表中的日期由文件时间与提交记录佐证。
+
+从项目根目录运行。开发依赖见 `requirements-dev.txt`，它包含运行依赖里的 pandas，以及 PDF 核对用的 PyMuPDF、pypdf 和测试用的 pytest。
+
+```powershell
+python -m pip install -r requirements-dev.txt
+
+# 逐页提取草案 PDF，输出文本和 JSON
+python src/pdf_parser.py --pdf "data/raw/推免细则.pdf"
+
+# 写出 112 条已编码规则并校验
+python src/build_rules_db.py
 python src/validate_rules.py
-pytest tests/ -q
 ```
+
+`--pdf` 属于 `pdf_parser.py`。该脚本还支持 `--text-out` 和 `--json-out` 指定输出。生成器读取的是脚本维护的规则常量，换 PDF 后须重新核对并维护常量。校验器会生成 `validation_report.md` 与 `needs_review.csv`。
+
+如需单独复现旧版 60 条、政策条款及问答评测数据，执行：
+
+```powershell
+python build_rules.py
+```
+
+这些命令会覆盖对应的数据产物。要做一致性核验，可先在临时项目副本中运行，再对比输出。数据库文件无需纳入副本。
+
 
 ---
 
@@ -111,8 +138,8 @@ topic/   （产品结构名 recommendation-tracker）
 │   ├── progress.py            DB → calculator 映射
 │   ├── db.py                  SQLite（按学号隔离）
 │   ├── rag.py / retrieval.py  混合检索 + RAG
-│   ├── pdf_parser.py          PDF 抽取（本地重建规则库）
-│   └── build_rules_db.py      PDF → rules.json
+│   ├── pdf_parser.py          PDF 逐页抽取 TXT 与 JSON
+│   └── build_rules_db.py      已核对规则 → rules.csv 与 rules.json
 ├── data/
 │   ├── raw/推免细则.pdf
 │   ├── processed/rules.csv|json
@@ -159,7 +186,7 @@ pytest tests/test_app.py -v
 
 ## 已知限制
 
-1. 只覆盖会计学院 2025 级细则；换学院需重新生成规则库。
+1. 只覆盖会计学院 2025 级细则；换学院需核对原文并维护适用的规则集。
 2. 活动日期以学院通知为准，页面只做提醒，不代报名。
 3. 校园网/离线首次使用语义检索时，需下载一次 BGE 模型（约 100 MB）。
 4. 口令是本地演示级认证，不替代学校统一身份认证。

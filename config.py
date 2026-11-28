@@ -55,9 +55,10 @@ def _from_streamlit_secrets() -> None:
         "BGE_MODEL_NAME",
         "HF_ENDPOINT",
         "APP_DB_PATH",
+        "DATABASE_URL",
         "DISABLE_SEMANTIC",
     ):
-        if key in os.environ and os.environ[key]:
+        if key in os.environ and (key == "DATABASE_URL" or os.environ[key]):
             continue
         try:
             value = secrets.get(key)  # type: ignore[attr-defined]
