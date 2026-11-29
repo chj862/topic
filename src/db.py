@@ -22,6 +22,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from src import research_store
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = ROOT / "data" / "app.db"
 DEFAULT_ACTIVITIES_CSV = ROOT / "data" / "activities.csv"
@@ -302,7 +304,7 @@ def _validate_achievement(status: str, college_verified: Any) -> tuple[str, int]
 
 def add_achievement(student_id: str, title: str, rule_id: str, status: str,
                     college_verified: bool = False, materials: str = "",
-                    note: str = "") -> int:
+                    note: str = "", *, research_source: bool = True, research_answers=None) -> int:
     if not (title or "").strip() or not (rule_id or "").strip():
         raise ValueError("成果名称与对应加分项不能为空")
     status, verified = _validate_achievement(status, college_verified)
@@ -318,11 +320,13 @@ def add_achievement(student_id: str, title: str, rule_id: str, status: str,
              materials.strip(), note.strip(), now, now),
         )
         new_id = cur.fetchone()["id"]
+        if research_source:
+            research_store.capture(conn, student_id, "achievement", new_id, "created", answers=research_answers)
         conn.commit()
         return int(new_id)
 
 
-def update_achievement(student_id: str, achievement_id: int, **values: Any) -> bool:
+def update_achievement(student_id: str, achievement_id: int, *, research_answers=None, **values: Any) -> bool:
     unknown = set(values) - set(ACHIEVEMENT_FIELDS)
     if unknown:
         raise ValueError(f"未知字段：{sorted(unknown)}")
@@ -343,6 +347,8 @@ def update_achievement(student_id: str, achievement_id: int, **values: Any) -> b
             f"UPDATE achievements SET {sets} WHERE id = ? AND student_id = ? AND {ACTIVE_ACHIEVEMENT}",
             params,
         )
+        if cur.rowcount:
+            research_store.capture(conn, student_id, "achievement", achievement_id, "updated", answers=research_answers)
         conn.commit()
         return cur.rowcount > 0
 
@@ -354,6 +360,8 @@ def delete_achievement(student_id: str, achievement_id: int) -> bool:
             f"DELETE FROM achievements WHERE id = ? AND student_id = ? AND {ACTIVE_ACHIEVEMENT}",
             (achievement_id, student_id),
         )
+        if cur.rowcount:
+            research_store.capture(conn, student_id, "achievement", achievement_id, "deleted")
         conn.commit()
         return cur.rowcount > 0
 
@@ -387,6 +395,7 @@ def add_activity(student_id: str, name: str, category: str, rule_id: str,
              signup_status, note.strip(), now, now),
         )
         new_id = cur.fetchone()["id"]
+        research_store.capture(conn, student_id, "activity", new_id, "created")
         conn.commit()
         return int(new_id)
 
@@ -406,6 +415,8 @@ def update_activity(student_id: str, activity_id: int, **values: Any) -> bool:
         cur = _execute(
             conn,
             f"UPDATE activities SET {sets} WHERE id = ? AND student_id = ?", params)
+        if cur.rowcount:
+            research_store.capture(conn, student_id, "activity", activity_id, "updated")
         conn.commit()
         return cur.rowcount > 0
 
@@ -417,6 +428,8 @@ def delete_activity(student_id: str, activity_id: int) -> bool:
             "DELETE FROM activities WHERE id = ? AND student_id = ?",
             (activity_id, student_id),
         )
+        if cur.rowcount:
+            research_store.capture(conn, student_id, "activity", activity_id, "deleted")
         conn.commit()
         return cur.rowcount > 0
 
@@ -477,7 +490,7 @@ def seed_demo_achievements(student_id: str) -> int:
     if list_achievements(student_id):
         return 0
     for title, rule_id, status, verified, materials, note in DEMO_ACHIEVEMENTS:
-        add_achievement(student_id, title, rule_id, status, verified, materials, note)
+        add_achievement(student_id, title, rule_id, status, verified, materials, note, research_source=False)
     return len(DEMO_ACHIEVEMENTS)
 
 
@@ -502,6 +515,12 @@ def archive_achievements(student_id: str, achievement_ids: list[int]) -> int:
             ((student_id, achievement_id) for achievement_id in achievement_ids),
         )
         count = cursor.rowcount
+        if research_store.enabled() and count:
+            for achievement_id in achievement_ids:
+                if _execute(conn, """SELECT 1 FROM archived_achievements x JOIN achievements a
+                    ON a.id = x.achievement_id WHERE x.achievement_id = ? AND a.student_id = ?""",
+                            (achievement_id, student_id)).fetchone():
+                    research_store.capture(conn, student_id, "achievement", achievement_id, "archived")
         conn.commit()
         return count
 
@@ -512,10 +531,14 @@ def restore_archived_achievements(student_id: str) -> int:
         cursor = _execute(
             conn,
             """DELETE FROM archived_achievements
-               WHERE achievement_id IN (SELECT id FROM achievements WHERE student_id = ?)""",
+               WHERE achievement_id IN (SELECT id FROM achievements WHERE student_id = ?)
+               RETURNING achievement_id""",
             (student_id,),
         )
-        return cursor.rowcount
+        restored = cursor.fetchall()
+        for row in restored:
+            research_store.capture(conn, student_id, "achievement", row["achievement_id"], "restored")
+        return len(restored)
 
 
 def clear_demo(student_id: str) -> None:
