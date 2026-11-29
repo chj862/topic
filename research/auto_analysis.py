@@ -2,6 +2,7 @@
 import pandas as pd
 from scipy.stats import mannwhitneyu, spearmanr
 
+from src.calculator import load_rules
 from src.research_store import GROWTH_NOTE_METRIC, RULE_CHANNEL_METRIC, RULE_CHANNELS
 
 GROWTH = {"professional": "专业知识", "research": "科研能力", "practice": "实践能力",
@@ -56,6 +57,37 @@ def achievement_question_metrics(achievements, core_count):
     return metrics
 
 
+def achievement_breakdowns(achievements, core_count):
+    """Publish exact preset slices only if their combined participant patterns are large enough."""
+    categories = {rule.rule_id: rule.category for rule in load_rules()}
+    slices = {"项目类型": {}, "信息渠道": {}, "登记季度": {}}
+    profiles = {}
+    for row in achievements:
+        channels = tuple(row.get("rule_channels", ()))
+        growth_reported = bool(row.get("growth_reported"))
+        category = categories.get(row.get("rule"))
+        quarter = row.get("quarter")
+        person = row["participant"]
+        profiles.setdefault(person, set()).add((category, quarter, channels, growth_reported))
+        if category:
+            slices["项目类型"].setdefault(category, []).append(row)
+        if quarter:
+            slices["登记季度"].setdefault(quarter, []).append(row)
+        for channel in channels:
+            slices["信息渠道"].setdefault(channel, []).append(row)
+    signatures = {}
+    for profile in profiles.values():
+        signature = frozenset(profile)
+        signatures[signature] = signatures.get(signature, 0) + 1
+    if not signatures or min(signatures.values()) < MIN_CELL:
+        return {}
+    return {
+        axis: {label: metrics for label, rows in sorted(groups.items())
+               if (metrics := achievement_question_metrics(rows, core_count))}
+        for axis, groups in slices.items()
+    }
+
+
 def analyze(cohorts, observations, quality):
     counts = {cohort: cohorts.count(cohort) for cohort in ("core", "other", "unconfirmed")}
     starts = {cohort: visible_count(n) for cohort, n in counts.items()}
@@ -79,6 +111,7 @@ def analyze(cohorts, observations, quality):
     participant["completed"] = project.groupby("participant")["completed"].max()
     metrics = result["metrics"]
     metrics.update(achievement_question_metrics(achievement, counts["core"]))
+    result["achievement_breakdowns"] = achievement_breakdowns(achievement, counts["core"])
     n_achievement = len({r["participant"] for r in achievement})
     if n_achievement >= MIN_CELL and counts["core"] - n_achievement not in range(1, MIN_CELL):
         metrics["有效成果记录数"] = {"n": n_achievement, "values": {"成果记录": len(achievement)}}

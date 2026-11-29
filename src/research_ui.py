@@ -17,7 +17,6 @@ GROWTH = {"professional": "专业知识", "research": "科研能力", "practice"
 
 
 def achievement_questions(account, achievement_id=None):
-    key = f"achievement_research_{achievement_id}"
     saved = None
     if store.enabled():
         try:
@@ -28,6 +27,7 @@ def achievement_questions(account, achievement_id=None):
         except Exception:
             st.caption("研究问项当前不可用，可继续保存成果。")
     can_collect = saved is not None
+    key = f"achievement_research_{account}_{achievement_id}_{can_collect}"
     saved = saved or {}
     channels = st.multiselect("获取综测规则的信息渠道", store.RULE_CHANNELS,
                               default=saved.get("rule_channels", []), key=f"{key}_channels",
@@ -155,8 +155,26 @@ def render():
         "制度激励与行为异化": ("至少一个项目受加分激励",),
     }
     selected = st.radio("动态研究维度", tuple(dimensions), key="dynamic_research_dimension")
+    question_titles = (store.RULE_CHANNEL_METRIC, store.GROWTH_NOTE_METRIC)
+    selected_metrics = None
+    if any(title in question_titles for title in dimensions[selected]):
+        breakdowns = data.get("achievement_breakdowns", {})
+        axes = [axis for axis, groups in breakdowns.items() if any(
+            title in group for group in groups.values() for title in dimensions[selected] if title in question_titles
+        )]
+        if axes:
+            axis = st.selectbox("研究问项统计维度", ["全部", *axes], key="achievement_research_axis")
+            if axis != "全部":
+                groups = breakdowns[axis]
+                labels = [label for label, group in groups.items() if any(
+                    title in group for title in dimensions[selected] if title in question_titles
+                )]
+                label = st.selectbox(axis, labels, key=f"achievement_research_slice_{axis}")
+                selected_metrics = groups[label]
+                st.caption("筛选仅应用于成果研究问项。登记季度以对应成果首次登记日期为准。")
     for title in dimensions[selected]:
-        item = data["metrics"].get(title)
+        metrics = selected_metrics if selected_metrics is not None and title in question_titles else data["metrics"]
+        item = metrics.get(title)
         st.markdown(f"**{title}**")
         if not item:
             st.caption("数据不足或受小样本保护。")

@@ -100,7 +100,13 @@ def mark_changed(conn, participant, cohort=None):
           (participant, cohort))
 
 
+def is_demo(account):
+    return account.strip().upper().startswith(("DEMO-", "DEMO_"))
+
+
 def active(conn, account):
+    if is_demo(account):
+        return None
     return query(conn, """SELECT i.participant, i.cohort FROM research_identity i
         JOIN r.consent c ON i.participant = c.participant
         WHERE i.account = ? AND c.revoked_at IS NULL
@@ -123,7 +129,7 @@ def grant(account):
         lock(conn)
         if not query(conn, "SELECT 1 FROM users WHERE student_id = ?", (account,)).fetchone():
             raise ValueError("账号不存在。")
-        if query(conn, "SELECT 1 FROM research_excluded WHERE account = ?", (account,)).fetchone():
+        if is_demo(account) or query(conn, "SELECT 1 FROM research_excluded WHERE account = ?", (account,)).fetchone():
             raise ValueError("演示账号不可加入研究。")
         if not active(conn, account):
             participant = str(uuid4())
@@ -174,6 +180,8 @@ def confirm(account, cohort):
         lock(conn)
         if not query(conn, "SELECT 1 FROM users WHERE student_id = ?", (account,)).fetchone():
             raise ValueError("Account does not exist.")
+        if is_demo(account) or query(conn, "SELECT 1 FROM research_excluded WHERE account = ?", (account,)).fetchone():
+            raise ValueError("演示账号不可核实为研究参与者。")
         previous = active(conn, account)
         verified_at = now() if cohort != "unconfirmed" else None
         method = "institutional_review" if verified_at else None
@@ -256,12 +264,13 @@ def capture(conn, account, kind, business_id, action, *, answers=None):
     if action == "deleted":
         payload = {"state": "deleted"}
     elif kind == "achievement":
-        record = query(conn, """SELECT rule_id, status, college_verified FROM achievements
+        record = query(conn, """SELECT rule_id, status, college_verified, created_at FROM achievements
             WHERE id = ? AND student_id = ?""", (business_id, account)).fetchone()
         rule = record["rule_id"]
         payload = {"state": "archived" if action == "archived" else "active",
                    "rule": rule if re.fullmatch(r"R[0-9]{3}", rule) else None,
-                   "status": record["status"], "review_marked": bool(record["college_verified"])}
+                   "status": record["status"], "review_marked": bool(record["college_verified"]),
+                   "created_at": record["created_at"]}
         if answers is not None:
             channels, growth_note = answers
             if not isinstance(growth_note, str) or len(growth_note.strip()) > GROWTH_NOTE_LIMIT:
@@ -278,6 +287,8 @@ def capture(conn, account, kind, business_id, action, *, answers=None):
         payload = {"state": "active", "category": record["category"] if record["category"] in CATEGORIES else "其他",
                    "signup": record["signup_status"]}
     _append(conn, participant, mapping["entity"], kind, action, "business", payload)
+    if kind == "achievement" and action in ("archived", "deleted"):
+        query(conn, "DELETE FROM r.aggregates WHERE id = 1")
 
 
 def projects(account):
@@ -333,10 +344,16 @@ def clean_payload(kind, data):
         if kind == "achievement" and data.get("status") in ("已获得", "进行中", "待审核"):
             rule = data.get("rule")
             growth_note = data.get("growth_note")
+            try:
+                created = datetime.fromisoformat(data.get("created_at") or "")
+                quarter = f"{created.year}-Q{(created.month - 1) // 3 + 1}"
+            except (TypeError, ValueError):
+                quarter = None
             return {"state": state, "rule": rule if isinstance(rule, str) and re.fullmatch(r"R[0-9]{3}", rule) else None,
                     "status": data["status"], "review_marked": data.get("review_marked") is True,
                     "rule_channels": normalize_rule_channels(data.get("rule_channels", [])),
-                    "growth_reported": isinstance(growth_note, str) and bool(growth_note.strip())}
+                    "growth_reported": isinstance(growth_note, str) and bool(growth_note.strip()),
+                    "quarter": quarter}
         if kind == "activity" and state == "active" and data.get("signup") in ("未报名", "已报名"):
             return {"state": state, "signup": data["signup"],
                     "category": data["category"] if data.get("category") in CATEGORIES else "其他"}

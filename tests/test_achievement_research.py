@@ -59,3 +59,57 @@ def test_achievement_metrics_count_people_and_suppress_small_cells():
     assert store.GROWTH_NOTE_METRIC not in achievement_question_metrics(data, 11)
     data.append({"participant": 5, "rule_channels": [first], "growth_reported": True})
     assert achievement_question_metrics(data, 10) == {}
+
+
+def test_filters_use_category_channel_and_original_quarter():
+    from research.auto_analysis import achievement_breakdowns
+
+    first, second = store.RULE_CHANNELS[:2]
+    rows = [
+        {"participant": i, "rule": "R001", "quarter": "2026-Q3",
+         "rule_channels": [channel], "growth_reported": True}
+        for i, channel in enumerate([first] * 5 + [second] * 5)
+    ]
+    result = achievement_breakdowns(rows + [rows[0]], 10)
+    assert result["项目类型"]["科研成果类"][store.GROWTH_NOTE_METRIC]["n"] == 10
+    assert result["信息渠道"][first][store.RULE_CHANNEL_METRIC] == {"n": 5, "values": {first: 5}}
+    assert result["登记季度"]["2026-Q3"][store.GROWTH_NOTE_METRIC]["values"] == {"填写成长价值": 10}
+    assert achievement_breakdowns(rows[:-1], 9) == {}
+
+
+def test_answer_update_archive_restore_delete_and_demo(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("APP_DB_PATH", str(tmp_path / "lifecycle.db"))
+    monkeypatch.setenv("ENABLE_DYNAMIC_RESEARCH", "1")
+    db.init_db()
+    with store.connect_app() as conn:
+        store.setup(conn)
+    db.get_or_create_user("forms-member", "测试", "test-password")
+    db.get_or_create_user("DEMO-forms", "演示", "test-password")
+    with pytest.raises(ValueError, match="演示账号"):
+        store.grant("DEMO-forms")
+    with pytest.raises(ValueError, match="演示账号"):
+        store.confirm("DEMO-forms", "core")
+    assert db.add_achievement("DEMO-forms", "演示成果", "R001", "进行中",
+                              research_answers=([store.RULE_CHANNELS[0]], "演示文本"))
+    store.grant("forms-member")
+    store.confirm("forms-member", "core")
+    db.seed_demo_achievements("forms-member")
+    for row in db.list_achievements("forms-member"):
+        assert store.achievement_answers("forms-member", row["id"]) is None
+    item = db.add_achievement("forms-member", "独立成果", "R001", "进行中",
+                              research_answers=([store.RULE_CHANNELS[0]], "成长文本一"))
+    revised = ([store.RULE_CHANNELS[1]], "成长文本二")
+    assert db.update_achievement("forms-member", item, research_answers=revised)
+    assert db.update_achievement("forms-member", item, research_answers=revised)
+    with store.connect_app() as conn:
+        assert store.query(conn, "SELECT count(*) AS n FROM r.observations").fetchone()["n"] == 2
+    assert db.archive_achievements("forms-member", [item]) == 1
+    assert db.restore_archived_achievements("forms-member") == 1
+    assert store.achievement_answers("forms-member", item) == {
+        "rule_channels": revised[0], "growth_note": revised[1]}
+    assert db.delete_achievement("forms-member", item)
+    assert store.achievement_answers("forms-member", item) == {}
+    with store.connect_app() as conn:
+        latest = store.query(conn, "SELECT payload FROM r.observations ORDER BY revision DESC LIMIT 1").fetchone()
+        assert json.loads(latest["payload"]) == {"state": "deleted"}
