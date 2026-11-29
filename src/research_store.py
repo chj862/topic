@@ -225,6 +225,29 @@ def normalize_rule_channels(channels):
     return selected
 
 
+def normalize_achievement_answers(answers):
+    channels, growth_note = answers
+    if not isinstance(growth_note, str) or len(growth_note.strip()) > GROWTH_NOTE_LIMIT:
+        raise ValueError("成长价值最多填写 300 字。")
+    return normalize_rule_channels(channels), growth_note.strip()
+
+
+def capture_ready(conn):
+    if not enabled():
+        return False
+    if isinstance(conn, sqlite3.Connection):
+        return bool(query(conn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control'").fetchone())
+    return query(conn, """SELECT to_regclass('research.control') IS NOT NULL
+        AND to_regclass('research.observations') IS NOT NULL
+        AND to_regclass('research.eligibility') IS NOT NULL
+        AND to_regclass('research.consent') IS NOT NULL
+        AND to_regclass('research.release_changes') IS NOT NULL
+        AND to_regclass('research.aggregates') IS NOT NULL
+        AND to_regclass('public.research_identity') IS NOT NULL
+        AND to_regclass('public.research_entity') IS NOT NULL
+        AND to_regclass('public.research_excluded') IS NOT NULL AS ready""").fetchone()["ready"]
+
+
 def achievement_answers(account, achievement_id):
     if not enabled():
         return None
@@ -244,7 +267,7 @@ def achievement_answers(account, achievement_id):
 
 def capture(conn, account, kind, business_id, action, *, answers=None):
     """Called inside the successful business mutation transaction."""
-    if not enabled():
+    if not capture_ready(conn):
         return
     if kind not in ("achievement", "activity"):
         raise ValueError("Unknown research entity.")
@@ -272,10 +295,8 @@ def capture(conn, account, kind, business_id, action, *, answers=None):
                    "status": record["status"], "review_marked": bool(record["college_verified"]),
                    "created_at": record["created_at"]}
         if answers is not None:
-            channels, growth_note = answers
-            if not isinstance(growth_note, str) or len(growth_note.strip()) > GROWTH_NOTE_LIMIT:
-                raise ValueError("成长价值最多填写 300 字。")
-            payload.update(rule_channels=normalize_rule_channels(channels), growth_note=growth_note.strip())
+            channels, growth_note = normalize_achievement_answers(answers)
+            payload.update(rule_channels=channels, growth_note=growth_note)
         elif action != "created":
             previous = query(conn, """SELECT payload FROM r.observations WHERE entity = ?
                 ORDER BY revision DESC LIMIT 1""", (mapping["entity"],)).fetchone()

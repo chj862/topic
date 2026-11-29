@@ -113,3 +113,57 @@ def test_answer_update_archive_restore_delete_and_demo(tmp_path, monkeypatch):
     with store.connect_app() as conn:
         latest = store.query(conn, "SELECT payload FROM r.observations ORDER BY revision DESC LIMIT 1").fetchone()
         assert json.loads(latest["payload"]) == {"state": "deleted"}
+
+
+def test_private_business_answers_without_any_research_tables(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("APP_DB_PATH", str(tmp_path / "business.db"))
+    monkeypatch.setenv("ENABLE_DYNAMIC_RESEARCH", "0")
+    for account in ("business-a", "business-b"):
+        db.get_or_create_user(account, account, "test-password")
+    first, second = store.RULE_CHANNELS[:2]
+    item = db.add_achievement("business-a", "测试", "R001", "进行中",
+                              business_answers=([first], "私人原文"))
+    assert db.achievement_answers("business-a", item) == {"rule_channels": [first], "growth_note": "私人原文"}
+    assert db.achievement_answers("business-b", item) == {}
+    assert not db.update_achievement("business-b", item, business_answers=([second], "越权"))
+    monkeypatch.setenv("ENABLE_DYNAMIC_RESEARCH", "1")
+    assert db.update_achievement("business-a", item, business_answers=([second], "更新后"))
+    assert db.achievement_answers("business-a", item) == {"rule_channels": [second], "growth_note": "更新后"}
+    assert db.archive_achievements("business-a", [item]) == 1
+    assert db.achievement_answers("business-a", item) == {}
+    assert db.restore_archived_achievements("business-a") == 1
+    assert db.achievement_answers("business-a", item)["growth_note"] == "更新后"
+    assert db.delete_achievement("business-a", item)
+    with store.connect_app() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM achievement_answers").fetchone()[0] == 0
+
+
+def test_business_answers_only_reach_research_when_explicitly_shared(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("APP_DB_PATH", str(tmp_path / "shared.db"))
+    monkeypatch.setenv("ENABLE_DYNAMIC_RESEARCH", "1")
+    with store.connect_app() as conn:
+        store.setup(conn)
+    first, second = store.RULE_CHANNELS[:2]
+    for account in ("member", "nonmember", "DEMO-forms-shared"):
+        db.get_or_create_user(account, account, "test-password")
+    store.grant("member")
+    answers = ([first], "私人原文")
+    item = db.add_achievement("member", "测试", "R001", "进行中", business_answers=answers)
+    assert store.achievement_answers("member", item) == {}
+    db.update_achievement("member", item, business_answers=answers, research_answers=answers)
+    assert store.achievement_answers("member", item)["growth_note"] == "私人原文"
+    db.update_achievement("member", item, business_answers=([second], "不共享的更新"))
+    assert db.achievement_answers("member", item)["growth_note"] == "不共享的更新"
+    assert store.achievement_answers("member", item)["growth_note"] == "私人原文"
+    store.withdraw("member")
+    assert store.achievement_answers("member", item) is None
+    assert db.achievement_answers("member", item)["growth_note"] == "不共享的更新"
+    for account in ("nonmember", "DEMO-forms-shared"):
+        other = db.add_achievement(account, "测试", "R001", "进行中",
+                                   business_answers=answers, research_answers=answers)
+        assert db.achievement_answers(account, other)["growth_note"] == "私人原文"
+        assert store.achievement_answers(account, other) is None
+    with store.connect_app() as conn:
+        assert store.query(conn, "SELECT COUNT(*) AS n FROM r.observations").fetchone()["n"] == 0

@@ -592,13 +592,13 @@ with tab_achievements:
             materials = c4.text_input("材料说明（仅本人可见）",
                                       placeholder="如：获奖证书.pdf（不上传文件）")
             note = st.text_input("备注（可选）")
-            research_answers = research_ui.achievement_questions(STUDENT_ID)
+            business_answers, research_answers = research_ui.achievement_questions(STUDENT_ID)
             rule = RULE_MAP[rule_id]
             st.caption(f"规则：{rule.category}｜{rule.competition_level}｜"
                        f"{rule.award_level}｜{'待认定' if rule.score is None else str(rule.score) + ' 分'}"
                        f"｜第{rule.source_page}页")
             if st.form_submit_button("保存成果", width="stretch"):
-                research_ui.validate_achievement_questions(research_answers)
+                research_ui.validate_achievement_questions(business_answers)
                 db.add_achievement(
                     STUDENT_ID,
                     title=title.strip() or short(rule.project, 40),
@@ -607,6 +607,7 @@ with tab_achievements:
                     college_verified=verified,
                     materials=materials,
                     note=note,
+                    business_answers=business_answers,
                     research_answers=research_answers,
                 )
                 flash("已新增成果")
@@ -640,13 +641,14 @@ with tab_achievements:
                 materials = c4.text_input("材料说明（仅本人可见）",
                                           value=current["materials"], key="edit_materials")
                 note = st.text_input("备注", value=current["note"], key="edit_note")
-                research_answers = research_ui.achievement_questions(STUDENT_ID, selected_id)
+                business_answers, research_answers = research_ui.achievement_questions(STUDENT_ID, selected_id)
                 if st.form_submit_button("保存修改", width="stretch"):
-                    research_ui.validate_achievement_questions(research_answers)
+                    research_ui.validate_achievement_questions(business_answers)
                     db.update_achievement(
                         STUDENT_ID, selected_id, title=title.strip() or current["title"],
                         rule_id=rule_id, status=status, college_verified=verified,
-                        materials=materials, note=note, research_answers=research_answers)
+                        materials=materials, note=note, business_answers=business_answers,
+                        research_answers=research_answers)
                     flash("已更新成果")
                     st.rerun()
 

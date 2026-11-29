@@ -17,30 +17,36 @@ GROWTH = {"professional": "专业知识", "research": "科研能力", "practice"
 
 
 def achievement_questions(account, achievement_id=None):
-    saved = None
-    if store.enabled():
-        try:
-            if achievement_id is None:
-                saved = {} if store.status(account)[0] else None
-            else:
-                saved = store.achievement_answers(account, achievement_id)
-        except Exception:
-            st.caption("研究问项当前不可用，可继续保存成果。")
-    can_collect = saved is not None
-    key = f"achievement_research_{account}_{achievement_id}_{can_collect}"
+    from src import db
+
+    saved = db.achievement_answers(account, achievement_id)
+    available = saved is not None
     saved = saved or {}
+    key = f"achievement_answers_{account}_{achievement_id}"
     channels = st.multiselect("获取综测规则的信息渠道", store.RULE_CHANNELS,
                               default=saved.get("rule_channels", []), key=f"{key}_channels",
-                              disabled=not can_collect,
+                              disabled=not available,
                               help="选填，可多选。「没有了解过任何渠道」须单独选择。")
     growth_note = st.text_area("成长价值", value=saved.get("growth_note", ""), key=f"{key}_growth",
-                               disabled=not can_collect, max_chars=store.GROWTH_NOTE_LIMIT,
-                               help="选填。请描述项目带来的收获，避免填写姓名、学号、联系方式或其他可识别信息。")
-    if not can_collect:
-        st.caption("研究问项适用于已授权且在授权期间登记的成果。")
-        return None
-    st.caption("两题均为选填，仅用于研究。成长价值原文不会出现在群体看板。")
-    return channels, growth_note
+                               disabled=not available, max_chars=store.GROWTH_NOTE_LIMIT,
+                               help="选填。请描述项目带来的收获，避免填写姓名、学号或联系方式。")
+    if not available:
+        st.caption("答案存储暂未启用，可继续保存其他成果信息。")
+        return None, None
+    st.caption("两题均为选填，答案随个人成果保存。")
+    can_share = False
+    if store.enabled():
+        try:
+            with store.connect_app() as conn:
+                ready = store.capture_ready(conn)
+            if ready:
+                can_share = (store.status(account)[0] if achievement_id is None
+                             else store.achievement_answers(account, achievement_id) is not None)
+        except Exception:
+            st.caption("研究共享暂不可用，仍可保存个人答案。")
+    share = can_share and st.checkbox("将本次答案用于已授权的研究", key=f"{key}_share")
+    answers = (channels, growth_note)
+    return answers, answers if share else None
 
 
 def validate_achievement_questions(answers):
