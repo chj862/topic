@@ -30,7 +30,7 @@ import streamlit as st
 from psycopg import Error as PostgresError
 
 import config
-from src import analytics_ui, dashboard_ui, db, policy_center, policy_center_ui, research_store, research_ui, teacher_demo
+from src import analytics_ui, auth_runtime, dashboard_ui, db, policy_center, policy_center_ui, research_store, research_ui, teacher_demo
 from src import progress as progress_mod
 from src import rag
 from src.calculator import (
@@ -293,6 +293,7 @@ def login_screen() -> None:
             submitted = st.form_submit_button("注册并进入" if registering else "登录", width="stretch")
         if submitted:
             try:
+                auth_runtime.ensure_auth_interfaces()
                 user = (db.register_user(student_id, name, password) if registering
                         else db.login_user(student_id, password))
                 db.ensure_profile(user["student_id"])
