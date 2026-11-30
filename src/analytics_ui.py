@@ -60,22 +60,40 @@ def figure(chart: data.ChartData) -> go.Figure:
     return fig
 
 
+APP_STATUS_MESSAGES = {
+    "no_sample": "尚无有效动态研究样本。",
+    "no_answers": "当前指标暂无有效填写数据。",
+    "insufficient": "有效样本不足，暂不支持统计。",
+    "privacy_protected": "已触发小样本隐私保护。为避免识别个人，隐藏人数、分组和图表。",
+    "error": "数据处理或汇总异常，请稍后刷新。",
+}
+
+
 def render_app_metric(dimension, title):
     try:
         state, snapshot = store.refresh_snapshot()
     except Exception:
-        st.warning("App 研究统计暂时无法更新，请稍后刷新。")
+        st.warning(APP_STATUS_MESSAGES["error"])
         return
     if snapshot is None:
         message = {
             "disabled": "App 研究采集当前关闭。个人成果答案仍按个人业务记录保存。",
-            "unavailable": "App 研究统计所需的数据表暂不可用。",
-            "privacy_hold": "有新的记录变动，本次更新尚未达到隐私发布门槛。",
+            "unavailable": APP_STATUS_MESSAGES["error"],
+            "privacy_hold": "已触发小样本隐私保护。本次更新尚未达到隐私发布门槛。",
         }
-        st.info(message.get(state, "暂无可发布的 App 研究统计。"))
+        st.info(message.get(state, APP_STATUS_MESSAGES["error"]))
         return
     refreshed, summary = snapshot
     st.caption(f"来源为 App 授权研究记录 · 经核实的会计学院 2025 级本科生 · 更新于 {refreshed}（UTC）")
+    coverage = summary.get("coverage")
+    if not coverage:
+        st.warning(APP_STATUS_MESSAGES["error"])
+        return
+    if coverage["n"] is not None:
+        st.caption(f"经核实且有效授权的核心样本：{coverage['n']} 人。")
+    if coverage["status"] != "ready":
+        st.info(APP_STATUS_MESSAGES.get(coverage["status"], APP_STATUS_MESSAGES["error"]))
+        return
     metrics = summary["metrics"]
     if title in (store.RULE_CHANNEL_METRIC, store.GROWTH_NOTE_METRIC):
         slices = {axis: {label: items for label, items in groups.items() if title in items}
@@ -88,7 +106,10 @@ def render_app_metric(dimension, title):
                 metrics = slices[axis][group]
     item = metrics.get(title)
     if not item:
-        st.info("有效数据不足或受小样本保护。")
+        status = summary.get("metric_status", {}).get(title, "error")
+        if status == "no_answers":
+            st.caption("该指标有效填写人数：0 人。")
+        st.info(APP_STATUS_MESSAGES.get(status, APP_STATUS_MESSAGES["error"]))
         return
     st.caption(f"有效样本 n={item['n']} 人。{APP_METHODS.get(title, '分母是有对应有效自报的参与者。')}")
     values = item["values"]

@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from src import research_store as store
 
+STATUS_PAYLOAD_SUPPORTED = True
+
 
 def connect():
     url = os.getenv("RESEARCH_DATABASE_URL", "").strip()
@@ -51,19 +53,21 @@ def clean(conn):
 
 
 def publish(conn):
-    from research.auto_analysis import analyze
+    from research.auto_analysis import STATUS_VERSION, analyze
 
     store.lock(conn)
     revision = store.query(conn, "SELECT revision FROM r.control WHERE id = 1").fetchone()["revision"]
-    existing = store.query(conn, "SELECT revision FROM r.aggregates WHERE id = 1").fetchone()
-    if existing and existing["revision"] == revision:
+    existing = store.query(conn, "SELECT revision, payload FROM r.aggregates WHERE id = 1").fetchone()
+    if (existing and existing["revision"] == revision
+            and json.loads(existing["payload"]).get("status_version") == STATUS_VERSION):
         return "unchanged"
     clean(conn)
     if store.query(conn, "SELECT id FROM r.release_marker WHERE id = 1").fetchone():
         changed = store.query(conn, "SELECT count(*) AS n FROM r.release_changes GROUP BY cohort")
         if any(row["n"] < 5 for row in changed):
             return "privacy_hold"
-    cohorts = [r["cohort"] for r in store.query(conn, """SELECT e.cohort FROM r.eligibility e
+    cohorts = [r["cohort"] for r in store.query(conn, """SELECT CASE WHEN e.cohort = 'core' AND e.verified_at IS NULL
+        THEN 'unconfirmed' ELSE e.cohort END AS cohort FROM r.eligibility e
         JOIN r.consent c ON e.participant = c.participant AND c.revoked_at IS NULL""")]
     rows = store.query(conn, """SELECT x.* FROM r.clean x
         JOIN r.consent c ON x.participant = c.participant AND c.revoked_at IS NULL

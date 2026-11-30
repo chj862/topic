@@ -9,6 +9,17 @@ GROWTH = {"professional": "专业知识", "research": "科研能力", "practice"
           "teamwork": "团队协作", "innovation": "创新能力"}
 MIN_CELL = 5
 MIN_COMPARE = 10
+STATUS_VERSION = 1
+
+
+def metric_status(valid_people, published):
+    if published:
+        return "ready"
+    if valid_people == 0:
+        return "no_answers"
+    if valid_people < MIN_CELL:
+        return "insufficient"
+    return "privacy_protected"
 
 
 def visible_count(n):
@@ -92,9 +103,13 @@ def analyze(cohorts, observations, quality):
     counts = {cohort: cohorts.count(cohort) for cohort in ("core", "other", "unconfirmed")}
     starts = {cohort: visible_count(n) for cohort, n in counts.items()}
     starts["all"] = None if any(0 < n < MIN_CELL for n in counts.values()) else visible_count(len(cohorts))
+    core = counts["core"]
+    coverage = {"status": "no_sample" if core == 0 else "insufficient" if core < MIN_CELL else "ready",
+                "n": 0 if core == 0 else visible_count(core)}
     result = {"counts": starts, "metrics": {}, "comparisons": {},
+              "status_version": STATUS_VERSION, "coverage": coverage, "metric_status": {},
               "quality": {key: visible_count(value) for key, value in quality.items()}}
-    if counts["core"] < MIN_CELL:
+    if core < MIN_CELL:
         return result
 
     achievement = [r for r in observations if r["kind"] == "achievement" and r["state"] == "active"]
@@ -150,6 +165,17 @@ def analyze(cohorts, observations, quality):
         value = distribution(participant[key], bins)
         if value and (counts["core"] - value["n"] == 0 or counts["core"] - value["n"] >= MIN_CELL):
             metrics[title] = value
+
+        result["metric_status"][title] = metric_status(int(participant[key].notna().sum()), title in metrics)
+
+    for title, valid in {
+        "有效成果记录数": n_achievement,
+        "项目类型 · 登记人数": sum(signatures.values()),
+        RULE_CHANNEL_METRIC: len({row["participant"] for row in achievement if row.get("rule_channels")}),
+        GROWTH_NOTE_METRIC: len({row["participant"] for row in achievement if row.get("growth_reported")}),
+        GROWTH_THEME_METRIC: n_themes,
+    }.items():
+        result["metric_status"][title] = metric_status(valid, title in metrics)
 
     hours_and_awarded = participant[["hours", "awarded"]].dropna()
     if len(hours_and_awarded) >= 2 * MIN_COMPARE and hours_and_awarded.nunique().min() >= 3:

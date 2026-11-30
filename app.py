@@ -30,7 +30,7 @@ import streamlit as st
 from psycopg import Error as PostgresError
 
 import config
-from src import analytics_ui, auth_runtime, dashboard_ui, db, policy_center, policy_center_ui, research_runtime, research_store, research_ui, teacher_demo
+from src import analytics_ui, auth_runtime, dashboard_ui, db, policy_center, policy_center_ui, research_runtime, research_status_runtime, research_store, research_ui, teacher_demo
 from src import progress as progress_mod
 from src import rag
 from src.calculator import (
@@ -57,6 +57,7 @@ ACT_COLORS = {"可报名": "#3b82f6", "即将截止": "#ef4444",
 
 st.set_page_config(page_title=PRODUCT, page_icon="🎓", layout="wide")
 research_runtime.ensure_research_interfaces()
+research_status_runtime.ensure_status_modules()
 st.markdown(
     """
     <style>
