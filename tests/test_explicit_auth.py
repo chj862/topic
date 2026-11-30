@@ -45,3 +45,11 @@ def test_reloads_stale_database_module_before_authentication(store, monkeypatch)
     auth_runtime.ensure_auth_interfaces()
     store.register_user("fresh", "Recovered", "pass-fresh")
     assert store.login_user("fresh", "pass-fresh")["display_name"] == "Recovered"
+
+
+def test_reloads_stale_research_event_hook(monkeypatch):
+    from src import research_runtime, research_store
+
+    monkeypatch.delattr(research_store, "refresh_after_event")
+    research_runtime.ensure_research_interfaces()
+    assert callable(research_store.refresh_after_event)

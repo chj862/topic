@@ -30,7 +30,7 @@ import streamlit as st
 from psycopg import Error as PostgresError
 
 import config
-from src import analytics_ui, auth_runtime, dashboard_ui, db, policy_center, policy_center_ui, research_store, research_ui, teacher_demo
+from src import analytics_ui, auth_runtime, dashboard_ui, db, policy_center, policy_center_ui, research_runtime, research_store, research_ui, teacher_demo
 from src import progress as progress_mod
 from src import rag
 from src.calculator import (
@@ -56,6 +56,7 @@ ACT_COLORS = {"可报名": "#3b82f6", "即将截止": "#ef4444",
               "已报名": "#10b981", "已截止": "#94a3b8"}
 
 st.set_page_config(page_title=PRODUCT, page_icon="🎓", layout="wide")
+research_runtime.ensure_research_interfaces()
 st.markdown(
     """
     <style>
@@ -132,7 +133,9 @@ def as_int(value: bool | None) -> int | None:
 
 
 def activity_status(row: dict, today: date = TODAY) -> str:
-    if row.get("signup_status") == "已报名":
+    is_tianjian_2026 = (row.get("name") == "天健杯会计知识地图大赛（院赛）"
+                        and row.get("deadline") == "2026-10-17")
+    if not is_tianjian_2026 and row.get("signup_status") == "已报名":
         return "已报名"
     try:
         deadline = date.fromisoformat(str(row.get("deadline", "")))
@@ -141,6 +144,8 @@ def activity_status(row: dict, today: date = TODAY) -> str:
     days = (deadline - today).days
     if days < 0:
         return "已截止"
+    if row.get("signup_status") == "已报名":
+        return "已报名"
     if days <= 14:
         return "即将截止"
     return "可报名"
@@ -714,7 +719,7 @@ with tab_activities:
             table.append({
                 "活动": item["name"],
                 "类别": item.get("category") or "其他",
-                "截止日": deadline,
+                "截止日": f"{deadline.year}年{deadline.month}月{deadline.day}日",
                 "剩余天数": (deadline - TODAY).days,
                 "状态": activity_status(item),
                 "报名状态": item["signup_status"],
