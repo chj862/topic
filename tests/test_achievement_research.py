@@ -153,6 +153,9 @@ def test_business_answers_only_reach_research_when_explicitly_shared(tmp_path, m
     item = db.add_achievement("member", "测试", "R001", "进行中", business_answers=answers)
     assert store.achievement_answers("member", item) == {}
     db.update_achievement("member", item, business_answers=answers, research_answers=answers)
+    assert store.achievement_answers("member", item) == {}
+    store.confirm("member", "core")
+    db.update_achievement("member", item, business_answers=answers, research_answers=answers)
     assert store.achievement_answers("member", item)["growth_note"] == "私人原文"
     db.update_achievement("member", item, business_answers=([second], "不共享的更新"))
     assert db.achievement_answers("member", item)["growth_note"] == "不共享的更新"

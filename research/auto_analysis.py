@@ -3,7 +3,7 @@ import pandas as pd
 from scipy.stats import mannwhitneyu, spearmanr
 
 from src.calculator import load_rules
-from src.research_store import GROWTH_NOTE_METRIC, RULE_CHANNEL_METRIC, RULE_CHANNELS
+from src.research_store import GROWTH_NOTE_METRIC, GROWTH_THEME_METRIC, RULE_CHANNEL_METRIC, RULE_CHANNELS
 
 GROWTH = {"professional": "专业知识", "research": "科研能力", "practice": "实践能力",
           "teamwork": "团队协作", "innovation": "创新能力"}
@@ -112,6 +112,20 @@ def analyze(cohorts, observations, quality):
     metrics = result["metrics"]
     metrics.update(achievement_question_metrics(achievement, counts["core"]))
     result["achievement_breakdowns"] = achievement_breakdowns(achievement, counts["core"])
+    themes_by_person = {}
+    for row in achievement:
+        themes_by_person.setdefault(row["participant"], set()).update(row.get("growth_themes", ()))
+    theme_signatures = {}
+    for themes in themes_by_person.values():
+        if themes:
+            signature = frozenset(themes)
+            theme_signatures[signature] = theme_signatures.get(signature, 0) + 1
+    n_themes = sum(theme_signatures.values())
+    if (theme_signatures and min(theme_signatures.values()) >= MIN_CELL
+            and counts["core"] - n_themes not in range(1, MIN_CELL)):
+        metrics[GROWTH_THEME_METRIC] = {"n": n_themes, "values": {
+            label: sum(n for signature, n in theme_signatures.items() if label in signature)
+            for label in sorted(set().union(*theme_signatures))}}
     n_achievement = len({r["participant"] for r in achievement})
     if n_achievement >= MIN_CELL and counts["core"] - n_achievement not in range(1, MIN_CELL):
         metrics["有效成果记录数"] = {"n": n_achievement, "values": {"成果记录": len(achievement)}}

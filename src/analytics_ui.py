@@ -6,6 +6,24 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src import analytics as data
+from src import research_store as store
+
+APP_METRICS = {
+    "项目投入产出": ("有效成果记录数", "项目类型 · 登记人数", "项目平均投入 · 小时",
+                   "每项目平均实际认定分 · 学生自报", "至少完成一项自报活动"),
+    "资源与机会公平": (store.RULE_CHANNEL_METRIC, "至少一个项目获得资源支持"),
+    "长期成长价值": (store.GROWTH_NOTE_METRIC, store.GROWTH_THEME_METRIC,
+                  *(f"{label}自评 · 1–5 分" for label in store.GROWTH_KEYWORDS)),
+    "制度激励与行为异化": ("至少一个项目受加分激励",),
+}
+
+APP_METHODS = {
+    "有效成果记录数": "分母是至少登记一项有效成果的参与者；图中为成果条数。",
+    "项目类型 · 登记人数": "分母是登记活动的参与者；按类别去重，多类别可重复计入。",
+    store.RULE_CHANNEL_METRIC: "分母是填写过渠道的参与者；同一渠道按人去重，可多选。",
+    store.GROWTH_NOTE_METRIC: "分母是登记有效成果的参与者；图中为共享成长反馈人数。",
+    store.GROWTH_THEME_METRIC: "分母是有主题编码反馈的参与者；按关键词归类，按人去重，可匹配多个主题。页面仅展示分类汇总。",
+}
 
 DIMENSIONS = {
     "项目投入产出": [7, 8, 9, 10, "policy"],
@@ -42,12 +60,55 @@ def figure(chart: data.ChartData) -> go.Figure:
     return fig
 
 
+def render_app_metric(dimension, title):
+    try:
+        state, snapshot = store.refresh_snapshot()
+    except Exception:
+        st.warning("App 研究统计暂时无法更新，请稍后刷新。")
+        return
+    if snapshot is None:
+        message = {
+            "disabled": "App 研究采集当前关闭。个人成果答案仍按个人业务记录保存。",
+            "unavailable": "App 研究统计所需的数据表暂不可用。",
+            "privacy_hold": "有新的记录变动，本次更新尚未达到隐私发布门槛。",
+        }
+        st.info(message.get(state, "暂无可发布的 App 研究统计。"))
+        return
+    refreshed, summary = snapshot
+    st.caption(f"来源为 App 授权研究记录 · 经核实的会计学院 2025 级本科生 · 更新于 {refreshed}（UTC）")
+    metrics = summary["metrics"]
+    if title in (store.RULE_CHANNEL_METRIC, store.GROWTH_NOTE_METRIC):
+        slices = {axis: {label: items for label, items in groups.items() if title in items}
+                  for axis, groups in summary.get("achievement_breakdowns", {}).items()}
+        axes = [axis for axis, groups in slices.items() if groups]
+        if axes:
+            axis = st.selectbox("统计口径", ["全部", *axes], key=f"app_axis_{dimension}")
+            if axis != "全部":
+                group = st.selectbox(axis, list(slices[axis]), key=f"app_slice_{dimension}_{axis}")
+                metrics = slices[axis][group]
+    item = metrics.get(title)
+    if not item:
+        st.info("有效数据不足或受小样本保护。")
+        return
+    st.caption(f"有效样本 n={item['n']} 人。{APP_METHODS.get(title, '分母是有对应有效自报的参与者。')}")
+    values = item["values"]
+    fig = go.Figure(go.Bar(x=list(values.values()), y=list(values), orientation="h", marker_color="#167D72"))
+    fig.update_xaxes(title="成果条数" if title == "有效成果记录数" else "人数", rangemode="tozero", dtick=1)
+    fig.update_yaxes(autorange="reversed", automargin=True)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+
 def render() -> None:
     st.subheader("数据分析中心")
     st.caption("真实调查共 25 份。逐份答卷覆盖 Q1–Q8，默认报告覆盖 Q1–Q35。页面不展示模拟数据。")
     dimension = st.radio("研究维度", list(DIMENSIONS), key="analytics_dimension")
     st.info(LIMITS[dimension])
     names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
+    source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录"], horizontal=True)
+    if source == "App 授权研究记录":
+        title = st.selectbox("查看指标", APP_METRICS[dimension], key=f"app_metric_{dimension}")
+        render_app_metric(dimension, title)
+        return
     selected = st.selectbox("查看指标", DIMENSIONS[dimension], format_func=names.__getitem__,
                             key=f"analytics_chart_{list(DIMENSIONS).index(dimension)}")
     try:

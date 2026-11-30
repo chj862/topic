@@ -296,7 +296,9 @@ def capture(conn, account, kind, business_id, action, *, answers=None):
                    "rule": rule if re.fullmatch(r"R[0-9]{3}", rule) else None,
                    "status": record["status"], "review_marked": bool(record["college_verified"]),
                    "created_at": record["created_at"]}
-        if answers is not None:
+        verified_core = query(conn, """SELECT 1 FROM r.eligibility
+            WHERE participant = ? AND cohort = 'core' AND verified_at IS NOT NULL""", (participant,)).fetchone()
+        if answers is not None and verified_core:
             channels, growth_note = normalize_achievement_answers(answers)
             payload.update(rule_channels=channels, growth_note=growth_note)
         elif action != "created":
@@ -376,6 +378,7 @@ def clean_payload(kind, data):
                     "status": data["status"], "review_marked": data.get("review_marked") is True,
                     "rule_channels": normalize_rule_channels(data.get("rule_channels", [])),
                     "growth_reported": isinstance(growth_note, str) and bool(growth_note.strip()),
+                    "growth_themes": growth_themes(growth_note),
                     "quarter": quarter}
         if kind == "activity" and state == "active" and data.get("signup") in ("未报名", "已报名"):
             return {"state": state, "signup": data["signup"],
@@ -401,6 +404,48 @@ def clean_payload(kind, data):
             result[key] = value
         return result
     return None
+
+
+GROWTH_THEME_METRIC = "成长反馈主题（关键词归类）"
+GROWTH_KEYWORDS = {
+    "专业知识": ("专业知识", "专业技能", "会计", "财务"),
+    "科研能力": ("科研", "文献", "研究方法", "数据分析"),
+    "实践能力": ("实践", "解决问题", "实操"),
+    "团队协作": ("协作", "合作", "沟通", "分工"),
+    "创新能力": ("创新", "创意", "新方法"),
+}
+
+
+def growth_themes(note):
+    if not isinstance(note, str) or not note.strip():
+        return []
+    return [label for label, words in GROWTH_KEYWORDS.items() if any(word in note for word in words)] or ["未归类"]
+
+
+def refresh_snapshot():
+    from research.pipeline import publish
+
+    if not enabled():
+        return "disabled", None
+    with connect_app() as conn:
+        if not capture_ready(conn):
+            return "unavailable", None
+        state = publish(conn)
+        row = query(conn, "SELECT refreshed_at, payload FROM r.aggregates WHERE id = 1").fetchone()
+        conn.commit()
+    if state == "privacy_hold" or row is None:
+        return state, None
+    return state, (row["refreshed_at"], json.loads(row["payload"]))
+
+
+def refresh_after_event():
+    """Best effort after commit. A failed publication leaves pending revisions for retry."""
+    if enabled():
+        try:
+            refresh_snapshot()
+        except Exception:
+            # Preserve the business write and retry when viewing an indicator or during daily reconciliation.
+            pass
 
 
 def snapshot():

@@ -220,40 +220,81 @@ def _verify_password(password: str, stored: str) -> bool:
     return secrets.compare_digest(candidate, expected)
 
 
-def get_or_create_user(student_id: str, display_name: str,
-                       password: str = "") -> dict[str, Any]:
-    """登录或注册：同一学号必须口令一致，避免"知道学号就能看别人数据"。"""
+def _credentials(student_id: str, password: str) -> tuple[str, str]:
     student_id = (student_id or "").strip()
-    display_name = (display_name or "").strip() or student_id
     password = password or ""
     if not student_id:
         raise ValueError("学号不能为空")
     if len(password) < 4:
         raise ValueError("访问密码至少 4 位")
+    return student_id, password
 
+
+def _insert_user(conn, student_id: str, display_name: str, password: str):
+    return _execute(
+        conn,
+        """INSERT INTO users(student_id, display_name, password_hash, created_at)
+           VALUES (?, ?, ?, ?) ON CONFLICT (student_id) DO NOTHING
+           RETURNING *""",
+        (student_id, display_name, _hash_password(password), _now()),
+    ).fetchone()
+
+
+def register_user(student_id: str, display_name: str, password: str) -> dict[str, Any]:
+    """Create an account without updating an existing one."""
+    student_id, password = _credentials(student_id, password)
+    display_name = (display_name or "").strip()
+    if not display_name:
+        raise ValueError("昵称不能为空")
     with closing(_connect()) as conn:
-        row = _execute(conn, "SELECT * FROM users WHERE student_id = ?",
-                           (student_id,)).fetchone()
+        row = _insert_user(conn, student_id, display_name, password)
         if row is None:
-            _execute(
-                conn,
-                """INSERT INTO users(student_id, display_name, password_hash, created_at)
-                   VALUES (?, ?, ?, ?) ON CONFLICT (student_id) DO NOTHING""",
-                (student_id, display_name, _hash_password(password), _now()),
-            )
-            conn.commit()
-            row = _execute(conn, "SELECT * FROM users WHERE student_id = ?",
-                               (student_id,)).fetchone()
-        stored = row["password_hash"]
-        if not stored:  # 兼容最早创建的演示账号：只允许首次成功补设口令
-            _execute(conn, "UPDATE users SET password_hash = ? WHERE student_id = ? AND password_hash = ''",
-                     (_hash_password(password), student_id))
-            conn.commit()
-            row = _execute(conn, "SELECT * FROM users WHERE student_id = ?", (student_id,)).fetchone()
-            stored = row["password_hash"]
-        if not _verify_password(password, stored):
-            raise ValueError("密码不正确")
+            raise ValueError("该学号已注册，请登录")
+        conn.commit()
         return dict(row)
+
+
+def _find_user(conn, student_id: str):
+    return _execute(conn, "SELECT * FROM users WHERE student_id = ?", (student_id,)).fetchone()
+
+
+def _authenticate(conn, row, student_id: str, password: str) -> dict[str, Any]:
+    stored = row["password_hash"]
+    if not stored:  # 兼容最早创建的演示账号：只补设尚不存在的口令
+        _execute(conn, "UPDATE users SET password_hash = ? WHERE student_id = ? AND password_hash = ''",
+                 (_hash_password(password), student_id))
+        conn.commit()
+        row = _find_user(conn, student_id)
+        stored = row["password_hash"]
+    if not _verify_password(password, stored):
+        raise ValueError("密码不正确")
+    return dict(row)
+
+
+def login_user(student_id: str, password: str) -> dict[str, Any]:
+    """Authenticate an existing account without creating one."""
+    student_id, password = _credentials(student_id, password)
+    with closing(_connect()) as conn:
+        row = _find_user(conn, student_id)
+        if row is None:
+            raise ValueError("该学号尚未注册，请创建账号")
+        return _authenticate(conn, row, student_id, password)
+
+
+def get_or_create_user(student_id: str, display_name: str,
+                       password: str = "") -> dict[str, Any]:
+    """Retain the original combined flow for existing callers."""
+    student_id, password = _credentials(student_id, password)
+    display_name = (display_name or "").strip() or student_id
+    with closing(_connect()) as conn:
+        row = _find_user(conn, student_id)
+        if row is None:
+            row = _insert_user(conn, student_id, display_name, password)
+            conn.commit()
+            if row is not None:
+                return dict(row)
+            row = _find_user(conn, student_id)
+        return _authenticate(conn, row, student_id, password)
 
 
 def get_user(student_id: str) -> dict[str, Any] | None:

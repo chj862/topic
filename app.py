@@ -283,16 +283,18 @@ def login_screen() -> None:
         )
         st.info(f"数据保存在 {DATABASE_LABEL}，按学号隔离。证明材料仅记录说明。")
     with right:
-        with st.form("login_form"):
-            st.subheader("进入看板")
+        mode = st.radio("账号操作", ["登录", "注册"], horizontal=True, key="auth_mode")
+        registering = mode == "注册"
+        with st.form("register_form" if registering else "login_form"):
+            st.subheader("创建账号" if registering else "登录看板")
             student_id = st.text_input("学号", max_chars=20, placeholder="如 DEMO-001")
-            name = st.text_input("昵称 / 姓名", max_chars=20, placeholder="仅用于页面显示")
-            password = st.text_input("访问密码（至少 4 位）", type="password",
-                                     max_chars=64, help="首次输入即注册；之后凭同一密码进入。")
-            submitted = st.form_submit_button("进入", width="stretch")
+            name = st.text_input("昵称", max_chars=20, placeholder="仅用于页面显示") if registering else ""
+            password = st.text_input("访问密码（至少 4 位）", type="password", max_chars=64)
+            submitted = st.form_submit_button("注册并进入" if registering else "登录", width="stretch")
         if submitted:
             try:
-                user = db.get_or_create_user(student_id, name, password)
+                user = (db.register_user(student_id, name, password) if registering
+                        else db.login_user(student_id, password))
                 db.ensure_profile(user["student_id"])
                 db.seed_activities(user["student_id"])
             except ValueError as exc:
@@ -375,6 +377,7 @@ with st.sidebar:
                 count = db.archive_achievements(STUDENT_ID, pending_archive)
                 del st.session_state["pending_achievement_archive"]
                 flash(f"已归档 {count} 条成果，可在「成果清空与恢复」中恢复。")
+                research_store.refresh_after_event()
                 st.rerun()
             if cancel.button("取消"):
                 del st.session_state["pending_achievement_archive"]
@@ -383,6 +386,7 @@ with st.sidebar:
             if st.button(f"恢复全部已归档成果（{archived_count} 条）", width="stretch"):
                 count = db.restore_archived_achievements(STUDENT_ID)
                 flash(f"已恢复 {count} 条成果。")
+                research_store.refresh_after_event()
                 st.rerun()
     st.divider()
     st.caption(
@@ -634,6 +638,7 @@ with tab_achievements:
                     research_answers=research_answers,
                 )
                 flash("已新增成果")
+                research_store.refresh_after_event()
                 st.rerun()
 
     if rows:
@@ -673,12 +678,14 @@ with tab_achievements:
                         materials=materials, note=note, business_answers=business_answers,
                         research_answers=research_answers)
                     flash("已更新成果")
+                    research_store.refresh_after_event()
                     st.rerun()
 
             confirm = st.checkbox("我确认删除该成果（不可恢复）", key="confirm_delete")
             if st.button("删除该成果", disabled=not confirm, type="secondary"):
                 db.delete_achievement(STUDENT_ID, selected_id)
                 flash("已删除成果", "warning")
+                research_store.refresh_after_event()
                 st.rerun()
 
     st.caption("规则：进行中的成果不进入计分；已获得但未经学院审核或未登记材料的，"
@@ -733,6 +740,7 @@ with tab_activities:
                     rule_id="" if rule_choice == "不关联" else rule_choice,
                     deadline=deadline.isoformat(), signup_status=signup, note=note)
                 flash("已添加活动")
+                research_store.refresh_after_event()
                 st.rerun()
 
     if activities:
@@ -775,12 +783,14 @@ with tab_activities:
                         rule_id="" if rule_choice == "不关联" else rule_choice,
                         deadline=deadline.isoformat(), signup_status=signup, note=note)
                     flash("已更新活动")
+                    research_store.refresh_after_event()
                     st.rerun()
 
             confirm = st.checkbox("我确认删除该活动", key="confirm_delete_act")
             if st.button("删除该活动", disabled=not confirm, type="secondary"):
                 db.delete_activity(STUDENT_ID, selected_id)
                 flash("已删除活动", "warning")
+                research_store.refresh_after_event()
                 st.rerun()
 
     st.caption("活动由你手动维护；截止日请以学院通知为准，页面只做提醒，不代报名。")
@@ -850,8 +860,6 @@ with tab_analytics:
         st.caption("本区为历史真实问卷汇总（25 份），与当前演示成果、活动及答案独立。")
     if research_store.enabled():
         research_ui.enrollment(STUDENT_ID)
-        research_ui.render()
-        st.divider()
     analytics_ui.render()
 
 st.divider()
