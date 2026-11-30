@@ -18,6 +18,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -122,9 +123,20 @@ ACTIVITY_FIELDS = ("name", "category", "rule_id", "deadline", "signup_status", "
 ACTIVE_ACHIEVEMENT = "id NOT IN (SELECT achievement_id FROM archived_achievements)"
 
 
+_demo_db: ContextVar[Path | None] = ContextVar("teacher_demo_database", default=None)
+
+
+def use_demo_database(path: Path | None) -> None:
+    _demo_db.set(path)
+
+
+def in_demo_database() -> bool:
+    return _demo_db.get() is not None
+
+
 def db_path() -> Path:
     """允许测试用 APP_DB_PATH 指向临时库，生产默认 data/app.db。"""
-    return Path(os.getenv("APP_DB_PATH", str(DEFAULT_DB_PATH)))
+    return _demo_db.get() or Path(os.getenv("APP_DB_PATH", str(DEFAULT_DB_PATH)))
 
 
 def _now() -> str:
@@ -133,7 +145,7 @@ def _now() -> str:
 
 def _connect():
     database_url = os.environ.get("DATABASE_URL", "").strip()
-    if database_url:
+    if database_url and not in_demo_database():
         return _connect_postgres(database_url)
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -59,7 +59,9 @@ PRIVATE_SCHEMA = (
 
 
 def enabled():
-    return os.getenv("ENABLE_DYNAMIC_RESEARCH") == "1"
+    from src import db
+
+    return not db.in_demo_database() and os.getenv("ENABLE_DYNAMIC_RESEARCH") == "1"
 
 
 def now():

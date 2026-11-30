@@ -30,7 +30,7 @@ import streamlit as st
 from psycopg import Error as PostgresError
 
 import config
-from src import analytics_ui, dashboard_ui, db, policy_center, policy_center_ui, research_store, research_ui
+from src import analytics_ui, dashboard_ui, db, policy_center, policy_center_ui, research_store, research_ui, teacher_demo
 from src import progress as progress_mod
 from src import rag
 from src.calculator import (
@@ -42,7 +42,10 @@ from src.calculator import (
 
 # 启动时加载 .env / Streamlit Secrets（不覆盖已有环境变量）
 config.load()
-DATABASE_LABEL = "PostgreSQL" if os.getenv("DATABASE_URL", "").strip() else "本地 SQLite"
+sandbox = st.session_state.get("_teacher_demo")
+db.use_demo_database(sandbox.path if sandbox else None)
+DATABASE_LABEL = ("当前会话的演示沙盒" if sandbox else
+                  "PostgreSQL" if os.getenv("DATABASE_URL", "").strip() else "本地 SQLite")
 
 PRODUCT = "西财推免加分追踪看板"
 TODAY = date.today()
@@ -304,12 +307,35 @@ def login_screen() -> None:
                    "口令仅用于本应用的账号隔离，请勿使用常用密码。")
 
 
-if "student_id" not in st.session_state:
+    with st.container(border=True):
+        st.subheader("教师体验入口｜课程演示版")
+        st.write("无需注册，无需真实学生账号，点击即可体验系统全部核心功能。")
+        if st.button("进入课程演示", type="primary", width="stretch"):
+            try:
+                st.session_state["_teacher_demo"] = teacher_demo.create()
+            except (SQLiteError, OSError):
+                st.error("暂时无法创建演示沙盒，请稍后重试。")
+            else:
+                st.rerun()
+
+
+def leave_session():
+    if sandbox:
+        sandbox.close()
+    st.session_state.clear()
+    st.rerun()
+
+
+if not sandbox and "student_id" not in st.session_state:
     login_screen()
     st.stop()
 
-STUDENT_ID = st.session_state["student_id"]
-DISPLAY_NAME = st.session_state.get("display_name", "")
+STUDENT_ID = teacher_demo.ACCOUNT if sandbox else st.session_state["student_id"]
+DISPLAY_NAME = teacher_demo.NAME if sandbox else st.session_state.get("display_name", "")
+if sandbox:
+    st.warning("当前为教师体验模式，所有个人成果及活动记录均为虚构演示数据，不代表真实学生档案。")
+    if st.button("退出演示", key="teacher_demo_exit"):
+        leave_session()
 try:
     db.ensure_profile(STUDENT_ID)
     progress = progress_mod.compute_progress(STUDENT_ID, RULES)
@@ -318,18 +344,15 @@ try:
 except (SQLiteError, PostgresError, RuntimeError):
     st.error("暂时无法读取个人数据。请重试，或退出后重新登录。")
     st.button("重新读取")
-    if st.button("退出登录"):
-        st.session_state.clear()
-        st.rerun()
+    if not sandbox and st.button("退出登录"):
+        leave_session()
     st.stop()
 
 with st.sidebar:
     st.markdown(f"### 🎓 {PRODUCT}")
     st.caption(f"当前用户：**{DISPLAY_NAME}**（{STUDENT_ID}）")
-    if st.button("退出登录", width="stretch"):
-        # 清空所有控件状态，避免下一个学号看到上一位用户的输入和问答
-        st.session_state.clear()
-        st.rerun()
+    if not sandbox and st.button("退出登录", width="stretch"):
+        leave_session()
     st.divider()
     with st.expander("示例数据", expanded=False):
         st.caption("只在你的账号下写入，可随时删除。")
@@ -823,6 +846,8 @@ with tab_policy:
         st.warning("政策或规则文件暂时无法读取，请稍后重试。个人进度仍可查看。")
 
 with tab_analytics:
+    if sandbox:
+        st.caption("本区为历史真实问卷汇总（25 份），与当前演示成果、活动及答案独立。")
     if research_store.enabled():
         research_ui.enrollment(STUDENT_ID)
         research_ui.render()
