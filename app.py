@@ -864,7 +864,7 @@ with tab_policy:
 
 with tab_analytics:
     if sandbox:
-        st.caption("本区为历史真实问卷汇总（25 份），与当前演示成果、活动及答案独立。")
+        st.caption("本区展示历史问卷汇总（累计回收129份），与当前演示成果、活动及答案独立。")
     if research_store.enabled():
         research_ui.enrollment(STUDENT_ID)
     analytics_ui.render()

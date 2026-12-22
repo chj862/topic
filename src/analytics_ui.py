@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src import analytics as data
+from src import history_129 as history
 from src import research_store as store
 
 APP_METRICS = {
@@ -46,7 +47,7 @@ def figure(chart: data.ChartData) -> go.Figure:
     counts = (list(zip(rows["label"], rows["count"], rows["n"])) if rates
               else list(zip(rows["label"], rows["n"])))
     suffix = "%" if rates else " 分"
-    hover = ("%{customdata[0]}<br>%{customdata[1]}/%{customdata[2]} 人 · %{x:g}%"
+    hover = ("%{customdata[0]}<br>%{customdata[1]}/%{customdata[2]} 份 · %{x:g}%"
              if rates else "%{customdata[0]}<br>数值条目 %{customdata[1]} 条 · %{x:g} 分")
     fig = go.Figure(go.Bar(x=rows["value"], y=labels, orientation="h", customdata=counts,
                            text=[f"{value:g}{suffix}" for value in rows["value"]],
@@ -121,31 +122,52 @@ def render_app_metric(dimension, title):
 
 def render() -> None:
     st.subheader("数据分析中心")
-    st.caption("真实调查共 25 份。逐份答卷覆盖 Q1–Q8，默认报告覆盖 Q1–Q35。页面不展示模拟数据。")
     dimension = st.radio("研究维度", list(DIMENSIONS), key="analytics_dimension")
-    st.info(LIMITS[dimension])
     names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
     source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录"], horizontal=True)
     if source == "App 授权研究记录":
+        st.info(LIMITS[dimension])
         title = st.selectbox("查看指标", APP_METRICS[dimension], key=f"app_metric_{dimension}")
         render_app_metric(dimension, title)
         return
-    selected = st.selectbox("查看指标", DIMENSIONS[dimension], format_func=names.__getitem__,
-                            key=f"analytics_chart_{list(DIMENSIONS).index(dimension)}")
+    st.caption("历史问卷共回收129份（11月26日25份、12月22日104份），按题处理冲突。仅描述样本自评，不代表全校或实际长期变化。")
+    extras = {
+        "项目投入产出": ["hours", 6, 11],
+        "资源与机会公平": ["res", 1, 2, 5],
+        "长期成长价值": ["G", *range(18, 25)],
+        "制度激励与行为异化": ["W", "mot", "grade"],
+    }
     try:
-        if selected == "growth":
-            chart = data.growth_chart()
-        elif selected == "policy":
-            chart = data.policy_chart()
-        else:
-            chart = data.question_chart(selected)
+        snapshot = history.load()
+        st.info({
+            "项目投入产出": "未采集项目实际得分和精确工时，不能据此计算每小时得分。",
+            "资源与机会公平": "资源短缺为自报经历，无法推断获得机会的实际概率。",
+            "长期成长价值": "成长为主观自评。专业知识题Q18正向回答为零，编码待复核。",
+            "制度激励与行为异化": "参与意愿和制度感知不能用于认定个人行为。",
+        }[dimension])
+        with st.expander("统计口径与答卷复核"):
+            st.write("Q3、Q5、Q9、Q32分别排除8、7、77、7份互斥选项冲突回答，仅影响对应题。Q15只计曾受阻者。")
+            st.write("四格图以正向两档为肯定，其余含中立和视情况而定。两组整卷答案相同，未据此认定重复提交。每组仅留一份时，两种项目均愿参加的比例从74/129降至72/127。")
+        names.update({i: row[0] for i, row in enumerate(snapshot["T"], 1)})
+        names.update({k: v[0] for k, v in history.EXTRA.items()})
+        selected = st.selectbox("查看指标", extras[dimension] + DIMENSIONS[dimension],
+                                format_func=names.__getitem__,
+                                key=f"analytics_chart_{list(DIMENSIONS).index(dimension)}")
+        if selected in ("res", "G", "W"):
+            title, method = history.EXTRA[selected]
+            st.markdown(f"#### {title}")
+            st.caption(history.SOURCE)
+            st.caption(method)
+            st.plotly_chart(history.matrix(snapshot, selected), width="stretch", config={"displayModeBar": False})
+            return
+        chart = data.policy_chart() if selected == "policy" else history.chart(snapshot, selected)
         st.markdown(f"#### {chart.title}")
         st.caption(chart.source)
         st.caption(chart.method)
         st.plotly_chart(figure(chart), width="stretch", config={"displayModeBar": False})
         with st.expander("查看图表数值"):
             for row in chart.frame.itertuples(index=False):
-                denominator = f"{row.count}/{row.n} 人" if chart.unit == "%" else f"{row.n} 条规则"
+                denominator = f"{row.count}/{row.n} 份" if chart.unit == "%" else f"{row.n} 条规则"
                 st.text(f"{row.label}：{row.value:g}{chart.unit} · {denominator}")
     except (OSError, KeyError, ValueError):
         st.warning("当前指标缺少完整且可核对的研究产物，暂无法展示。")
