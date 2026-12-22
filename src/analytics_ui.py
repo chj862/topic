@@ -32,12 +32,6 @@ DIMENSIONS = {
     "长期成长价值": ["growth", 25],
     "制度激励与行为异化": [4, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 16],
 }
-LIMITS = {
-    "项目投入产出": "投入效率不可计算。逐份数据缺少实际获分、精确工时与费用，划算感仅来自 Q10 的自评。",
-    "资源与机会公平": "导师、团队、经费和信息均为自报。缺少客观资源可及性及 Q9–Q35 的逐份数据，不能推断因素造成机会差异。",
-    "长期成长价值": "实践与协作有自评数据。专业知识题 Q18 原报告缺少同意档，原因未核实；科研和创新仅有合并的价值偏好项。缺少五维前后测量。",
-    "制度激励与行为异化": "参与动机和公平感知均为自报；没有纵向行为观察。第十三阶段的探索性检验未发现经 Holm 校正后显著的关系。",
-}
 
 
 def figure(chart: data.ChartData) -> go.Figure:
@@ -77,12 +71,6 @@ def render_app_metric(dimension, title):
         st.warning(APP_STATUS_MESSAGES["error"])
         return
     if snapshot is None:
-        message = {
-            "disabled": "App 研究采集当前关闭。个人成果答案仍按个人业务记录保存。",
-            "unavailable": APP_STATUS_MESSAGES["error"],
-            "privacy_hold": "已触发小样本隐私保护。本次更新尚未达到隐私发布门槛。",
-        }
-        st.info(message.get(state, APP_STATUS_MESSAGES["error"]))
         return
     refreshed, summary = snapshot
     st.caption(f"来源为 App 授权研究记录 · 经核实的会计学院 2025 级本科生 · 更新于 {refreshed}（UTC）")
@@ -93,7 +81,6 @@ def render_app_metric(dimension, title):
     if coverage["n"] is not None:
         st.caption(f"经核实且有效授权的核心样本：{coverage['n']} 人。")
     if coverage["status"] != "ready":
-        st.info(APP_STATUS_MESSAGES.get(coverage["status"], APP_STATUS_MESSAGES["error"]))
         return
     metrics = summary["metrics"]
     if title in (store.RULE_CHANNEL_METRIC, store.GROWTH_NOTE_METRIC):
@@ -110,7 +97,6 @@ def render_app_metric(dimension, title):
         status = summary.get("metric_status", {}).get(title, "error")
         if status == "no_answers":
             st.caption("该指标有效填写人数：0 人。")
-        st.info(APP_STATUS_MESSAGES.get(status, APP_STATUS_MESSAGES["error"]))
         return
     st.caption(f"有效样本 n={item['n']} 人。{APP_METHODS.get(title, '分母是有对应有效自报的参与者。')}")
     values = item["values"]
@@ -126,7 +112,6 @@ def render() -> None:
     names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
     source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录"], horizontal=True)
     if source == "App 授权研究记录":
-        st.info(LIMITS[dimension])
         title = st.selectbox("查看指标", APP_METRICS[dimension], key=f"app_metric_{dimension}")
         render_app_metric(dimension, title)
         return
@@ -139,12 +124,6 @@ def render() -> None:
     }
     try:
         snapshot = history.load()
-        st.info({
-            "项目投入产出": "未采集项目实际得分和精确工时，不能据此计算每小时得分。",
-            "资源与机会公平": "资源短缺为自报经历，无法推断获得机会的实际概率。",
-            "长期成长价值": "成长为主观自评。专业知识题Q18正向回答为零，编码待复核。",
-            "制度激励与行为异化": "参与意愿和制度感知不能用于认定个人行为。",
-        }[dimension])
         with st.expander("统计口径与答卷复核"):
             st.write("Q3、Q5、Q9、Q32分别排除8、7、77、7份互斥选项冲突回答，仅影响对应题。Q15只计曾受阻者。")
             st.write("四格图以正向两档为肯定，其余含中立和视情况而定。两组整卷答案相同，未据此认定重复提交。每组仅留一份时，两种项目均愿参加的比例从74/129降至72/127。")
