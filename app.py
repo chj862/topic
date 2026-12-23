@@ -50,12 +50,11 @@ DATABASE_LABEL = ("当前会话的演示沙盒" if sandbox else
 PRODUCT = "西财推免加分追踪看板"
 TODAY = date.today()
 
-STATUS_ICON = {"符合": "✅", "不符合": "❌", "待审核": "⏳"}
 ACH_STATUS = ("已获得", "进行中", "待审核")
 ACT_COLORS = {"可报名": "#3b82f6", "即将截止": "#ef4444",
               "已报名": "#10b981", "已截止": "#94a3b8"}
 
-st.set_page_config(page_title=PRODUCT, page_icon="🎓", layout="wide")
+st.set_page_config(page_title=PRODUCT, layout="wide")
 research_runtime.ensure_research_interfaces()
 research_status_runtime.ensure_status_modules()
 st.markdown(
@@ -64,9 +63,30 @@ st.markdown(
       .block-container {padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1180px;}
       [data-testid="stMetricValue"] {font-size: 1.55rem;}
       [data-testid="stMetricLabel"] {font-size: 0.82rem;}
-      .small-muted {color: #64748b; font-size: 0.82rem;}
+      .small-muted {color: #555555; font-size: 0.82rem;}
       [data-testid="stText"], [data-testid="stText"] pre {white-space: pre-wrap; overflow-wrap: anywhere;}
+      .stApp {font-family: system-ui, "Microsoft YaHei", sans-serif; color: #333333;}
+      .stApp h1 {font-size: 28px;}
+      .stApp h2 {font-size: 21px;}
+      .stApp h3, .stApp h4 {font-size: 18px;}
+      .stApp :is(h1,h2,h3,h4) {color: #333333; line-height: 1.4; border-bottom: 0;}
+      .stApp p, .stApp li {font-size: 15px; line-height: 1.6;}
+      .stApp [data-testid="stWidgetLabel"] p {font-size: 15px; font-weight: 600;}
+      .stApp [data-testid="stCaptionContainer"] p, .small-muted {font-size: 13px; color: #555555;}
+      .stApp [data-testid="stAlert"] p {color: #333333;}
+      .stApp [data-testid="stForm"], .stApp [data-testid="stExpander"] details,
+      .stApp [data-testid="stVerticalBlockBorderWrapper"] > div:first-child {
+        border-color: #E5E7EB; border-radius: 8px; background-color: #FFFFFF; box-shadow: none;
+      }
+      /* Keep the grid resize handle inside its containing box. */
+      [data-testid="stDataFrame"] {max-width: 100%; min-width: 0; box-sizing: border-box;}
+      [data-testid="stDataFrame"] [data-testid="stDataFrameResizable"] {max-width: 100%; min-width: 0;}
+      [data-testid="stDataFrame"] div[style*="cursor: se-resize"] {right: 0 !important; bottom: 0 !important;}
+      [data-testid="stPlotlyChart"] {max-width: 100%; min-width: 0;}
       @media (max-width: 640px) {
+        .stApp h1 {font-size: 25px;}
+        .stApp h2 {font-size: 20px;}
+        .stApp h3, .stApp h4 {font-size: 17px;}
         .block-container {padding: 1rem 0.85rem 2rem;}
         [data-testid="stTabs"] [role="tablist"] {overflow-x: auto; scrollbar-width: thin;}
         [data-testid="stTabs"] [role="tab"] {flex: 0 0 auto; min-height: 44px;}
@@ -160,7 +180,7 @@ def gauge_figure(value: int, cap: int, title: str, color: str) -> go.Figure:
         mode="gauge+number",
         value=float(value),
         number={"font": {"size": 30}},
-        title={"text": f"{title}<br><span style='font-size:12px;color:#64748b'>"
+        title={"text": f"{title}<br><span style='font-size:12px;color:#555555'>"
                        f"上限 {cap} 分</span>", "font": {"size": 14}},
         gauge={
             "axis": {"range": [0, cap], "tickwidth": 0, "tickcolor": "#94a3b8"},
@@ -189,7 +209,7 @@ def category_figure(bonus) -> go.Figure:
     if not records:
         fig = go.Figure()
         fig.add_annotation(text="还没有计分的成果", showarrow=False,
-                           font=dict(size=14, color="#94a3b8"))
+                           font=dict(size=14, color="#555555"))
         fig.update_layout(height=240, margin=dict(l=10, r=10, t=30, b=10),
                           xaxis_visible=False, yaxis_visible=False)
         return fig
@@ -211,7 +231,7 @@ def timeline_figure(activities: list[dict]) -> go.Figure:
     if not activities:
         fig = go.Figure()
         fig.add_annotation(text="还没有活动，先在下方添加", showarrow=False,
-                           font=dict(size=14, color="#94a3b8"))
+                           font=dict(size=14, color="#555555"))
         fig.update_layout(height=320, margin=dict(l=10, r=10, t=30, b=10),
                           xaxis_visible=False, yaxis_visible=False)
         return fig
@@ -272,7 +292,7 @@ def timeline_figure(activities: list[dict]) -> go.Figure:
 # 登录（按学号隔离）
 # ══════════════════════════════════════════════════════════════
 def login_screen() -> None:
-    st.title("🎓 " + PRODUCT)
+    st.title(PRODUCT)
     st.caption("把推免细则变成可勾选的进度条：看加分、管成果、盯截止日、问细则。")
 
     left, right = st.columns([1.15, 1])
@@ -281,10 +301,10 @@ def login_screen() -> None:
             """
 **它能帮你做什么**
 
-- 📊 一眼看到综合能力加分、科研/素质分项和综合测评成绩
-- ✅ 个人成果分「已获得 / 进行中 / 待审核」，**进行中不计分**
-- 🗓 活动截止时间轴，避免错过报名
-- 🤖 问「XX 比赛加几分」，答案带细则原文与页码
+- 一眼看到综合能力加分、科研/素质分项和综合测评成绩
+- 个人成果分「已获得 / 进行中 / 待审核」，**进行中不计分**
+- 活动截止时间轴，避免错过报名
+- 问「XX 比赛加几分」，答案带细则原文与页码
             """
         )
         st.info(f"数据保存在 {DATABASE_LABEL}，按学号隔离。证明材料仅记录说明。")
@@ -358,11 +378,10 @@ except (SQLiteError, PostgresError, RuntimeError):
     st.stop()
 
 with st.sidebar:
-    st.markdown(f"### 🎓 {PRODUCT}")
+    st.markdown(f"### {PRODUCT}")
     st.caption(f"当前用户：**{DISPLAY_NAME}**（{STUDENT_ID}）")
     if not sandbox and st.button("退出登录", width="stretch"):
         leave_session()
-    st.divider()
     with st.expander("示例数据", expanded=False):
         st.caption("只在你的账号下写入，可随时删除。")
         if st.button("载入示例成果", width="stretch"):
@@ -395,7 +414,6 @@ with st.sidebar:
                 flash(f"已恢复 {count} 条成果。")
                 research_store.refresh_after_event()
                 st.rerun()
-    st.divider()
     st.caption(
         f"{CURRENT_QUALIFICATION_POLICY.cohort}："
         f"{CURRENT_QUALIFICATION_POLICY.grade_requirement}。"
@@ -404,7 +422,7 @@ with st.sidebar:
     )
 
 show_flash()
-st.title("🎓 " + PRODUCT)
+st.title(PRODUCT)
 st.caption(f"{DISPLAY_NAME} · {STUDENT_ID}　｜　存储：{DATABASE_LABEL}，按学号隔离")
 
 bonus = progress["bonus"]
@@ -456,7 +474,7 @@ with tab_progress:
     with right:
         st.subheader("资格条件检查")
         status = eligibility.status
-        st.markdown(f"### {STATUS_ICON.get(status, '⏳')} {status}")
+        st.markdown(f"### {status}")
         passed = sum(1 for c in eligibility.checks if c.passed is True)
         failed = sum(1 for c in eligibility.checks if c.passed is False)
         unknown = sum(1 for c in eligibility.checks if c.passed is None)
@@ -475,7 +493,7 @@ with tab_progress:
     pending = bonus.pending
     title_by_id = {str(r["id"]): r["title"] for r in progress["rows"]}
     if pending:
-        with st.expander(f"⏳ 待审核 / 不计分成果（{len(pending)} 条）"):
+        with st.expander(f"待审核 / 不计分成果（{len(pending)} 条）"):
             st.dataframe(pd.DataFrame([{
                 "成果": short(title_by_id.get(
                     o.achievement.achievement_id, o.achievement.achievement_id), 26),
@@ -483,7 +501,7 @@ with tab_progress:
                 "原因": o.reason,
             } for o in pending]), width="stretch", hide_index=True)
     if bonus.conflicts:
-        with st.expander(f"⚠️ 同类冲突（{len(bonus.conflicts)} 类，暂按最高分）"):
+        with st.expander(f"同类冲突（{len(bonus.conflicts)} 类，暂按最高分）"):
             st.dataframe(pd.DataFrame([{
                 "类别": c.category,
                 "暂定采用": c.selected_rule_id,
@@ -495,7 +513,7 @@ with tab_progress:
             for note in bonus.notes:
                 st.write("- " + note)
 
-    with st.expander("📝 资格条件与学业成绩（填写后自动重算）", expanded=comprehensive is None):
+    with st.expander("资格条件与学业成绩（填写后自动重算）", expanded=comprehensive is None):
         profile = progress["profile"]
         with st.form("profile_form"):
             c1, c2, c3 = st.columns(3)
@@ -613,7 +631,7 @@ with tab_achievements:
     else:
         st.info("还没有成果。先新增一条，或在侧栏「示例数据」里载入示例。")
 
-    with st.expander("➕ 新增成果", expanded=not rows):
+    with st.expander("新增成果", expanded=not rows):
         with st.form("add_achievement", clear_on_submit=True):
             c1, c2 = st.columns([2, 1])
             rule_id = c1.selectbox("对应加分项（来自细则）", list(RULE_LABELS),
@@ -649,7 +667,7 @@ with tab_achievements:
                 st.rerun()
 
     if rows:
-        with st.expander("✏️ 修改 / 删除成果"):
+        with st.expander("修改 / 删除成果"):
             ids = [r["id"] for r in rows]
             selected_id = st.selectbox(
                 "选择成果", ids,
@@ -729,7 +747,7 @@ with tab_activities:
         st.dataframe(pd.DataFrame(table), width="stretch", hide_index=True, height=280)
         dashboard_ui.record_details(table, "活动", "activity_detail")
 
-    with st.expander("➕ 添加活动", expanded=not activities):
+    with st.expander("添加活动", expanded=not activities):
         with st.form("add_activity", clear_on_submit=True):
             name = st.text_input("活动名称", placeholder="如：德勤数字化创新精英挑战赛")
             c1, c2 = st.columns(2)
@@ -751,7 +769,7 @@ with tab_activities:
                 st.rerun()
 
     if activities:
-        with st.expander("✏️ 修改 / 删除活动"):
+        with st.expander("修改 / 删除活动"):
             ids = [a["id"] for a in activities]
             selected_id = st.selectbox(
                 "选择活动", ids,
@@ -842,7 +860,7 @@ with tab_ai:
         st.markdown(saved.markdown)
         st.caption(f"作答方式：{saved.mode}")
         if saved.docs:
-            with st.expander(f"📚 原文依据与页码（{len(saved.docs)} 条）", expanded=True):
+            with st.expander(f"原文依据与页码（{len(saved.docs)} 条）", expanded=True):
                 for evidence in saved.docs:
                     with st.container(border=True):
                         st.write(f"{evidence.doc_id} · {evidence.title}")
@@ -869,6 +887,5 @@ with tab_analytics:
         research_ui.enrollment(STUDENT_ID)
     analytics_ui.render()
 
-st.divider()
 st.caption("西财推免加分追踪看板 · 课程项目 ｜ 计分：src/calculator.py ｜ "
            f"检索与问答：src/retrieval.py / src/rag.py ｜ 存储：{DATABASE_LABEL}（按学号隔离）")

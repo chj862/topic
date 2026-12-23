@@ -1,0 +1,9 @@
+{
+  "source": "八类竞赛综合评价结果.csv",
+  "sha256": "ec9003905ef4868f1605f80a7ecbc9ece3507baacc8d384a8c3d22b0aa560794",
+  "method": "Q3八类行、删除D3直接收益列；原始数值原样投影",
+  "model": "S3四维等权主模型",
+  "report": "综合评价研究报告.md",
+  "workbook": "综合评价模型及权重敏感性分析.xlsx",
+  "full_sample_s3": 68.88
+}

@@ -8,6 +8,7 @@ import streamlit as st
 from src import analytics as data
 from src import history_129 as history
 from src import research_store as store
+from src import competition_survey_ui
 
 APP_METRICS = {
     "项目投入产出": ("有效成果记录数", "项目类型 · 登记人数", "项目平均投入 · 小时",
@@ -110,7 +111,10 @@ def render() -> None:
     st.subheader("数据分析中心")
     dimension = st.radio("研究维度", list(DIMENSIONS), key="analytics_dimension")
     names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
-    source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录"], horizontal=True)
+    source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录", "专项竞赛问卷"], horizontal=True)
+    if source == "专项竞赛问卷":
+        competition_survey_ui.render()
+        return
     if source == "App 授权研究记录":
         title = st.selectbox("查看指标", APP_METRICS[dimension], key=f"app_metric_{dimension}")
         render_app_metric(dimension, title)

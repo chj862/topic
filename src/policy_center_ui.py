@@ -49,7 +49,7 @@ def _policy_search() -> None:
 
 def _rule_card(rule: dict[str, str], edition: str) -> None:
     pending = "不计分" in rule["status"]
-    prefix = "⚠️ 待复核 ｜ " if pending else ""
+    prefix = "待复核 ｜ " if pending else ""
     with st.expander(f"{prefix}{rule['rule_id']} · {rule['name']}"):
         if pending:
             st.warning("待复核／待认定。原表所列分值仅供核对，当前不计分。")
