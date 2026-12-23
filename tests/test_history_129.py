@@ -22,7 +22,7 @@ def test_history_navigation():
     ).run()
     assert not app.exception
     seen = set()
-    for dimension in app.radio[0].options:
+    for dimension in app.radio[0].options[:4]:
         app.radio[0].set_value(dimension).run()
         for i in range(len(app.selectbox[0].options)):
             app.selectbox[0].select_index(i).run()

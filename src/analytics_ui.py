@@ -109,12 +109,12 @@ def render_app_metric(dimension, title):
 
 def render() -> None:
     st.subheader("数据分析中心")
-    dimension = st.radio("研究维度", list(DIMENSIONS), key="analytics_dimension")
-    names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
-    source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录", "专项竞赛问卷"], horizontal=True)
-    if source == "专项竞赛问卷":
+    dimension = st.radio("研究维度", [*DIMENSIONS, "专项竞赛问卷"], key="analytics_dimension")
+    if dimension == "专项竞赛问卷":
         competition_survey_ui.render()
         return
+    names = {**data.QUESTION_TITLES, "growth": "成长经历自评", "policy": "各类别最高列示分值（政策）"}
+    source = st.radio("数据来源", ["历史问卷与政策", "App 授权研究记录"], horizontal=True)
     if source == "App 授权研究记录":
         title = st.selectbox("查看指标", APP_METRICS[dimension], key=f"app_metric_{dimension}")
         render_app_metric(dimension, title)
